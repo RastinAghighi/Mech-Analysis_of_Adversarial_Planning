@@ -23,9 +23,9 @@ def metrics(rows):
                 truncated=rate(counts["truncated"], len(rows)))
 
 
-def summarize(rows, problems):
+def summarize(rows, problems, models=RATES):
     report = {}
-    for model in RATES:
+    for model in models:
         group = [r for r in rows if r["model"] == model]
         counts = Counter(r["status"] for r in group)
         by_key = {(r["problem"], r["condition"]): r["status"] for r in group}

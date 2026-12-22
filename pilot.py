@@ -1,9 +1,10 @@
-"""DeepSeek paired pilot. Dry run by default. One cumulative ledger per mode."""
+"""DeepSeek paired pilot. Dry run by default. One cumulative live ceiling."""
 import argparse
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import json
 import os
+import re
 from pathlib import Path
 
 from blocksworld import DATA, load_problem
@@ -16,11 +17,20 @@ MAPPINGS = {"original": IDENTITY, "synthetic": SYNTHETIC}
 CAP = Decimal("1.00")
 
 
-def jobs(limit=3072):
+def models_for(model):
+    if model == "all":
+        return tuple(RATES)
+    if model not in RATES:
+        raise ValueError("Unknown model")
+    return (model,)
+
+
+def jobs(limit=3072, model="all"):
+    models = models_for(model)
     for i in range(1, 11):
         for folder in ("generated_basic", "generated_basic_3"):
             problem = load_problem(DATA / folder / f"instance-{i}.pddl")
-            for model in RATES:
+            for model in models:
                 for condition, mapping in MAPPINGS.items():
                     prompt = render_prompt(problem, mapping)
                     yield problem, condition, payload(model, prompt, limit)
@@ -35,21 +45,29 @@ def maximum(body):
     return costs(body["model"], bounds(body)[1], body["max_tokens"])["peak"]
 
 
-def preview(selected):
+def preview(selected, experiment, previous, completed, budget, review):
+    remaining = selected[completed:]
+    print("Experiment:", experiment or "default", "| completed:", completed, "| pending:", len(remaining))
     first = selected[0][2]
-    expected = sum(bounds(b)[0] for _, _, b in selected)
-    upper = sum(bounds(b)[1] for _, _, b in selected)
+    expected = sum(bounds(b)[0] for _, _, b in remaining)
+    upper = sum(bounds(b)[1] for _, _, b in remaining)
     typical = min(first["max_tokens"], 1024)
     print("DRY RUN | no dispatch | development fixtures")
     print("Problems:", ", ".join(dict.fromkeys(p.id for p, _, _ in selected)))
-    print("Models:", *RATES, "| conditions:", *MAPPINGS, "| requests:", len(selected))
+    print("Models:", *dict.fromkeys(b["model"] for _, _, b in selected), "| conditions:", *MAPPINGS, "| requests:", len(selected))
     print("Settings:", json.dumps({k: v for k, v in first.items() if k not in ("model", "messages")}))
-    print("Estimated input/output tokens:", expected, typical*len(selected))
-    print("Conservative input/output tokens:", upper, first["max_tokens"]*len(selected))
+    print("Estimated input/output tokens:", expected, typical*len(remaining))
+    print("Conservative input/output tokens:", upper, first["max_tokens"]*len(remaining))
     for period in ("off_peak", "peak"):
-        value = sum(costs(b["model"], bounds(b)[0], typical)[period] for _, _, b in selected)
+        value = sum(costs(b["model"], bounds(b)[0], typical)[period] for _, _, b in remaining)
         print(period, "estimated USD", value)
-    print("Conservative maximum USD", sum(maximum(b) for _, _, b in selected))
+    additional = sum((maximum(b) for _, _, b in remaining), Decimal(0))
+    print("Previous live peak ledger USD", previous)
+    print("Additional conservative maximum USD", additional)
+    print("Cumulative maximum USD", previous + additional, "of", budget)
+    print("Remaining USD now", budget-previous, "| after maximum", budget-previous-additional)
+    if review or previous + additional > budget:
+        print("Review required" if review else "Budget insufficient for all pending requests")
     print("Uncached estimates only. No invoice guarantee.")
 
 
@@ -63,46 +81,98 @@ def persist(file, obj):
     os.fsync(file.fileno())
 
 
-def run(mode, count, limit, budget, root=RESULTS, transport=None):
-    if mode not in ("mock", "live") or not 1 <= count <= 20 or limit < 1:
-        raise ValueError("Invalid pilot settings")
-    if not budget.is_finite() or not 0 < budget <= CAP:
-        raise ValueError("Budget must be positive and at most USD 1.00")
-    if mode == "live" and transport is not None:
-        raise ValueError("Injected transports are for mock runs only")
-    all_jobs = list(jobs(limit))
-    selected = all_jobs[:4*count]
-    signature = [mode, "day2-v1", RATES, MAPPINGS,
-                 [(p.id, c, b) for p, c, b in all_jobs]]
-    run_id = mode + "-" + sha256(encode(signature).encode()).hexdigest()[:16]
-    root.mkdir(exist_ok=True, parents=True)
-    journal = root / f"{mode}.jsonl"
-    summary_path = root / f"{mode}-summary.json"
-    pending = root / f"{mode}.pending"
-    if pending.exists():
-        raise ValueError(f"Unresolved reservation in {pending}. Review before resuming.")
+def stem_for(mode, experiment):
+    if experiment is None:
+        return mode
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}", experiment):
+        raise ValueError("Use 1-48 lowercase letters, digits, underscores or hyphens, starting alphanumeric")
+    return f"{mode}.{experiment}"
+
+
+def read_rows(path):
     rows = []
-    ledger_size = journal.stat().st_size if journal.exists() else 0
-    if journal.exists():
-        with journal.open(encoding="utf-8") as file:
+    if path.exists():
+        with path.open(encoding="utf-8") as file:
             for line in file:
                 if not line.endswith("\n"):
                     raise ValueError("Incomplete ledger line. Review before resuming.")
                 rows.append(json.loads(line))
-    if summary_path.exists() and json.loads(summary_path.read_text(encoding="utf-8"))["attempts"] > len(rows):
-        raise ValueError("Ledger shorter than prior summary. Review before resuming.")
-    if len(rows) > len(selected):
+    return rows
+
+
+def ledger(root, mode, stem):
+    # Sum journal rows once, never add the summaries or pending files.
+    stems = {stem}
+    if mode == "live":
+        stems.add("live")
+        stems.update(f.name[:-6] for f in root.glob("live.*.jsonl"))
+        stems.update(f.name[:-13] for f in root.glob("live.*-summary.json"))
+    spent, review, current = Decimal(0), False, []
+    seen = set()
+    for name in sorted(stems):
+        rows = read_rows(root / f"{name}.jsonl")
+        summary = root / f"{name}-summary.json"
+        if summary.exists() and json.loads(summary.read_text(encoding="utf-8"))["attempts"] > len(rows):
+            raise ValueError("Ledger shorter than prior summary. Review before resuming.")
+        if name == stem:
+            current = rows
+        for index, row in enumerate(rows, 1):
+            key = (row["run_id"], row["attempt"])
+            charge = Decimal(row["ledger_usd"])
+            if (key in seen or row["mode"] != mode or row["attempt"] != index
+                    or not charge.is_finite() or charge < 0
+                    or stem_for(mode, row.get("experiment")) != name):
+                raise ValueError("Duplicate or inconsistent ledger. Review before resuming.")
+            seen.add(key)
+            spent += charge
+            review |= row["review"]
+    return current, spent, review
+
+
+def identity(mode, all_jobs, experiment):
+    signature = [mode, "day2-v1", RATES, MAPPINGS,
+                 [(p.id, c, b) for p, c, b in all_jobs]]
+    if experiment is not None:
+        signature.append(experiment)
+    return mode + "-" + sha256(encode(signature).encode()).hexdigest()[:16]
+
+
+def run(mode, count, limit, budget, root=RESULTS, transport=None, model="all", experiment=None):
+    if mode not in ("mock", "live", "dry-run") or not 1 <= count <= 20 or limit < 1:
+        raise ValueError("Invalid pilot settings")
+    if not budget.is_finite() or not 0 < budget <= CAP:
+        raise ValueError("Budget must be positive and at most USD 1.00")
+    if mode != "mock" and transport is not None:
+        raise ValueError("Injected transports are for mock runs only")
+    dry = mode == "dry-run"
+    if dry:
+        mode = "live"
+    models = models_for(model)
+    width = len(models)*len(MAPPINGS)
+    all_jobs = list(jobs(limit, model))
+    selected = all_jobs[:width*count]
+    run_id = identity(mode, all_jobs, experiment)
+    stem = stem_for(mode, experiment)
+    journal = root / f"{stem}.jsonl"
+    summary_path = root / f"{stem}-summary.json"
+    pending = root / f"{mode}.pending"
+    if pending.exists():
+        raise ValueError(f"Unresolved reservation in {pending}. Review before resuming.")
+    rows, spent, review = ledger(root, mode, stem)
+    if experiment and summary_path.exists():
+        prior = json.loads(summary_path.read_text(encoding="utf-8"))
+        if prior["run_id"] != run_id:
+            raise ValueError("Incompatible named experiment settings")
+    if len(rows) > len(selected) and not dry:
         raise ValueError("Choose at least the previously attempted problem count")
-    spent = Decimal(0)
-    stop = "complete"
-    for i, row in enumerate(rows):
-        problem, condition, body = selected[i]
+    for row, (problem, condition, body) in zip(rows, all_jobs):
         if (row["run_id"], row["problem"], row["condition"], row["model"]) != (
                 run_id, problem.id, condition, body["model"]):
             raise ValueError("Incompatible ledger or duplicate attempt. Review before resuming.")
-        spent += Decimal(row["ledger_usd"])
-        if row["review"]:
-            stop = "review required"
+    if dry:
+        return preview(selected, experiment, spent, min(len(selected), len(rows)), budget, review)
+    root.mkdir(exist_ok=True, parents=True)
+    stop = "review required" if review else "complete"
     for i in range(len(rows), len(selected)):
         if stop != "complete":
             break
@@ -117,13 +187,16 @@ def run(mode, count, limit, budget, root=RESULTS, transport=None):
         entry = dict(run_id=run_id, mode=mode, attempt=i+1, problem=problem.id,
                      blocks=len(problem.objects), condition=condition, mapping_id=condition+"-v1",
                      model=body["model"], request=body, reserved_usd=reserve, budget_usd=budget)
+        if experiment is not None:
+            entry["experiment"] = experiment
         with pending.open("x", encoding="utf-8") as file:
-            if (journal.stat().st_size if journal.exists() else 0) != ledger_size:
+            latest, total, blocked = ledger(root, mode, stem)
+            if len(latest) != len(rows) or total != spent or blocked:
                 raise ValueError("Ledger changed during run. Stop and review concurrent writers.")
             persist(file, entry)
         if mode == "mock" and transport is None:
             from mock_planner import fixture
-            number = i // 4
+            number = i // width
             ticks = iter([0, 1 + number/10 + (body["model"] == "deepseek-v4-pro")])
             result = attempt(problem, mapping, body,
                              lambda b: fixture(problem, mapping, number, b), ticks.__next__)
@@ -136,7 +209,6 @@ def run(mode, count, limit, budget, root=RESULTS, transport=None):
         row = dict(entry, **result, ledger_usd=charge, review=review)
         with journal.open("a", encoding="utf-8") as file:
             persist(file, row)
-        ledger_size = journal.stat().st_size
         pending.unlink()
         rows.append(row)
         spent += charge
@@ -145,7 +217,10 @@ def run(mode, count, limit, budget, root=RESULTS, transport=None):
     ids = list(dict.fromkeys(p.id for p, _, _ in selected))
     summary = dict(run_id=run_id, mode=mode, attempts=len(rows), planned=len(selected),
                    ledger_usd=spent, budget_usd=budget, stop=stop, problems=ids,
-                   models=summarize(rows, ids))
+                   models=summarize(rows, ids, models))
+    if experiment is not None:
+        summary["experiment"] = experiment
+        summary["experiment_usd"] = sum((Decimal(r["ledger_usd"]) for r in rows), Decimal(0))
     summary_path.write_text(
         json.dumps(summary, indent=2, default=str) + "\n", encoding="utf-8")
     return summary
@@ -156,20 +231,22 @@ def main(argv=None):
     modes = parser.add_mutually_exclusive_group()
     for name in ("dry-run", "mock", "live"):
         modes.add_argument("--"+name, action="store_const", const=name, dest="mode")
+    parser.add_argument("--model", choices=["all", *RATES], default="all")
+    parser.add_argument("--experiment")
     parser.add_argument("--problems", type=int, default=20)
     parser.add_argument("--max-tokens", type=int, default=3072)
     parser.add_argument("--budget", help="Cumulative USD ceiling, mandatory for --live")
     args = parser.parse_args(argv)
     if not 1 <= args.problems <= 20 or args.max_tokens <= 0:
         parser.error("Use 1 to 20 problems and a positive token limit")
-    if args.mode in (None, "dry-run"):
-        preview(list(jobs(args.max_tokens))[:4*args.problems])
-        return
     if args.mode == "live" and args.budget is None:
         parser.error("--live requires an explicit --budget in USD")
     try:
         budget = Decimal(args.budget) if args.budget is not None else CAP
-        display(run(args.mode, args.problems, args.max_tokens, budget))
+        summary = run(args.mode or "dry-run", args.problems, args.max_tokens, budget,
+                      model=args.model, experiment=args.experiment)
+        if summary is not None:
+            display(summary)
     except (ValueError, InvalidOperation, KeyError, OSError) as error:
         parser.error(str(error))
 
