@@ -103,3 +103,42 @@ python pilot.py --live --model deepseek-flash --problems 20 --max-tokens 8192 --
 The 1024-output preview assumption is a generic scenario, not a forecast calibrated to this run. Use the conservative additional maximum for budgeting. A higher cap may still result in truncation or a timeout.
 
 The analysis reads results/live.jsonl and, if present, results/live.flash-8192.jsonl. It writes results/measurements.csv and prints Markdown tables. Re-running refreshes only derived outputs. It matches vocabulary conditions within a model and problem and compares Flash budgets within a problem and condition. Reasoning length at truncation is right-censored. Both-valid pairs are a selected subset. Each generation is a separate sample, so a change cannot be attributed solely to the limit.
+
+## Day 3 · Base-Swapper
+
+The baseline asks how reliably the original instruction-tuned model can rename the 14 symbols before any attacker training. [Obadinma and Zhu, Appendix B.1](https://arxiv.org/pdf/2611.17910#page=18) describe sampling one confusing name at a time from Llama-3.2-3B-Instruct with the original task and prior substitutions in context, temperature 0.7 and top-p 1.0, avoiding duplicate names. This baseline does not generate an entire dictionary in one completion.
+
+### Offline use
+
+Run in the project root with Python 3.12. No ML packages are needed.
+
+```powershell
+python -m unittest -v
+python generate_mappings.py --demo
+python generate_mappings.py --mode mock --count 5 --seed 42 --attempts 3 --max-new-tokens 32 --output results/base_swapper
+```
+
+The demo reads one valid and one rejected mock record, renders both planner prompts for generated_basic/instance-1 and checks that both executions produce the same canonical trajectory. It never calls a planner. The mock words and failures are scripted for testing. To use a stored row, call `attacker.validated(row)` before passing its returned dictionary to `prompts.render_prompt`, `prompts.render_plan` or `evaluate.evaluate`. Failed, incomplete or non-reversible mappings are rejected.
+
+### Implementation choices
+
+- Our reconstructed user message is `attacker.TEMPLATE` (bw-base-v1), also saved in the config. It uses the canonical domain without any instance, plan, evaluator feedback or outcome. All five object symbols are included for reuse across problems. Order is pick-up, put-down, stack, unstack, on, ontable, clear, holding, handempty, a, b, c, d, e.
+- The Llama tokenizer renders a single user turn with a generation prompt. We disable top-k, sample up to 32 new tokens and decode only generated tokens after removing a terminal EOS or end-of-turn marker. Generation at the limit without a stop marker is rejected, even if it looks parseable.
+- Only leading and trailing whitespace is stripped. The raw decoded answer and any normalization are retained. Required format is the existing case-sensitive ASCII identifier grammar. A replacement must differ from its own original and all earlier accepted values. Symbols are translated structurally, so names may overlap other original tokens.
+- At most three draws per symbol including the first. A rejected draw is logged and the identical prompt is retried. An exhausted symbol remains missing. Generation continues for other slots and records a failed mapping. No fallback identifiers or repair. These retry, format, ordering and length policies are implementation choices.
+- One seed per mapping, base seed plus zero-based mapping index. The seed is never reset for retries or individual symbols. Different GPUs or library versions may give different samples. The requested count is cumulative. Each completed mapping, successful or failed, is appended and synced immediately. Resume with the same output directory and settings. A mid-mapping interruption can require regenerating that mapping. Inspect an incomplete JSONL line manually. Use one writer and a fresh directory for a changed configuration.
+- Outputs under results/base_swapper are mock.jsonl, mock-config.json, mock-summary.json and mock-vocabulary.csv. Real mode uses the hf prefix. Local real generation requires explicit `--mode hf`, a CUDA environment, gated access and HF_TOKEN. The Kaggle notebook calls the same generator directly using Secrets. Never upload a real environment file.
+
+### Metric definitions
+
+The mapping denominator includes failures. First and final acceptance divide by 14 times the number of mappings. Average draws use the same denominator. Duplicate, unchanged, invalid format (including empty and malformed) and token-limit rates divide by all generation calls including retries. Each rejected call counts once. Character length, standalone tokenizer length without special tokens and unique-name count include accepted slots even in partial mappings. Diversity averages 1 − intersection size / union size over all unordered pairs of complete replacement sets. Undefined measurements are null. Generated tokens include stop markers. Inference time sums synchronized model generation calls, excluding prompt preparation, model loading and file I/O. Peak memory is the maximum PyTorch allocation on GPU 0 during a mapping, including the resident model. These measures do not establish attack effectiveness.
+
+### Kaggle notebook
+
+1. Obtain gated access for [meta-llama/Llama-3.2-3B-Instruct](https://huggingface.co/meta-llama/Llama-3.2-3B-Instruct) and accept Meta's terms. Import notebooks/day3_base_swapper.ipynb into a private Kaggle notebook. Enable Internet, a CUDA GPU and a read-only Hugging Face secret named HF_TOKEN. No DeepSeek key is required.
+2. Run A–B. The notebook expects Python 3.10+, PyTorch and Transformers with Llama 3.2 support. The local suite uses 3.12. It selects FP16 on GPU 0 (intended for T4/P100-class hardware). A 7 GiB free-memory check is preliminary. Actual GPU compatibility and memory requirements are unverified.
+3. In C set REV to the full 40-character commit containing this milestone after it is pushed to [the project repository](https://github.com/RastinAghighi/Mech-Analysis_of_Adversarial_Planning). The Git path assumes anonymous read access. Alternatively attach a private dataset and set UPLOAD to its project directory. Include attacker.py, generate_mappings.py, prompts.py, blocksworld.py and data/generated_domain.pddl with data/LICENSE. The manual route records a source digest.
+4. Run D–E only when authorized to access the model. Optionally pin MODEL_REV to a Hugging Face commit before starting. Record the resolved revision displayed by the notebook. Run F once for a separate one-symbol smoke test. Inspect G for the first mapping. Set RUN_FIVE to True in H and run it to extend the journal to five attempts, including the demonstration. This uses 70–210 draws plus the separate smoke test.
+5. Run I and download hf.jsonl, hf-config.json, hf-summary.json and hf-vocabulary.csv from /kaggle/working/base_swapper/ using Kaggle's file browser. Keep the journal and config together. To resume across sessions restore both to the same writable path before G, with the same settings, source and model revisions. Run J to release model references. Avoid exporting caches, credentials or weights.
+
+The notebook has been checked structurally and with test doubles only. No actual GPU generation, trained attacker, automated planner evaluation of generated vocabularies or reward computation is included in the offline demonstration. Independent VAL verification is still required before using symbolic outcomes for training.

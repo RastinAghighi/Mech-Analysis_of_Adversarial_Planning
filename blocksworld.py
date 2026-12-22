@@ -6,8 +6,8 @@ import re
 DATA = Path(__file__).parent / "data"
 OBJECTS = tuple("abcde")
 PREDICATES = {"on": 2, "ontable": 1, "clear": 1, "holding": 1, "handempty": 0}
-type Fact = tuple[str, ...]
-type State = frozenset[Fact]
+Fact = tuple[str, ...]
+State = frozenset[Fact]
 
 
 def read_form(path):

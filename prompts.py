@@ -29,15 +29,15 @@ def inverse(mapping):
     return reverse
 
 
-def render_prompt(problem, mapping=IDENTITY):
-    inverse(mapping)
+def _facts(forms, variables, mapping):
+    return ", ".join(" ".join([mapping[p], *(variables[x] for x in args)])
+                     for p, *args in forms)
 
+
+def render_domain(mapping=IDENTITY):
+    inverse(mapping)
     def names(keys):
         return ", ".join(mapping[k] for k in keys)
-
-    def facts(forms, variables):
-        return ", ".join(" ".join([mapping[p], *(variables[x] for x in args)])
-                         for p, *args in forms)
 
     lines = [
         "Symbolic vocabulary",
@@ -51,19 +51,22 @@ def render_prompt(problem, mapping=IDENTITY):
         variables = {x: f"?{i}" for i, x in enumerate(rule.parameters)}
         lines.extend([
             " ".join([mapping[action], *variables.values()]),
-            "  Requires: " + facts(rule.requires, variables),
-            "  Makes true: " + facts(rule.adds, variables),
-            "  Makes false: " + facts(rule.deletes, variables),
+            "  Requires: " + _facts(rule.requires, variables, mapping),
+            "  Makes true: " + _facts(rule.adds, variables, mapping),
+            "  Makes false: " + _facts(rule.deletes, variables, mapping),
         ])
-    lines.extend([
-        "", "Objects in this problem: " + names(problem.objects),
-        "Initial conditions: " + facts(sorted(problem.initial), mapping),
-        "Goal conditions: " + facts(sorted(problem.goal), mapping),
+    return "\n".join(lines)
+
+
+def render_prompt(problem, mapping=IDENTITY):
+    return "\n".join([
+        render_domain(mapping), "", "Objects in this problem: " + ", ".join(mapping[x] for x in problem.objects),
+        "Initial conditions: " + _facts(sorted(problem.initial), mapping, mapping),
+        "Goal conditions: " + _facts(sorted(problem.goal), mapping, mapping),
         "Give a plan that achieves all goal conditions using only objects in this problem.",
         "Return only one action per line as (ACTION OBJECT) or (ACTION OBJECT OBJECT).",
         "Use the exact case-sensitive names above. No numbering or commentary.",
     ])
-    return "\n".join(lines)
 
 
 def render_plan(plan, mapping=IDENTITY):

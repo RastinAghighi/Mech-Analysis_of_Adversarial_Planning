@@ -3,3 +3,14 @@ __pycache__/
 .venv/
 .env
 results/
+
+# Local inference artifacts and secrets
+.env.*
+!.env.example
+.cache/
+.huggingface/
+.ipynb_checkpoints/
+base_swapper/
+*.safetensors
+*.pt
+*.pth
