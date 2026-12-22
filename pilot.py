@@ -1,5 +1,6 @@
 """DeepSeek paired pilot. Dry run by default. One cumulative live ceiling."""
 import argparse
+from collections import Counter
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import json
@@ -9,12 +10,14 @@ from pathlib import Path
 
 from blocksworld import DATA, load_problem
 from comparison import display, summarize
-from deepseek import RATES, attempt, costs, live_transport, payload
+from deepseek import FLASH, RATES, attempt, costs, live_transport, payload
+import base_swapper as base
 from prompts import IDENTITY, SYNTHETIC, render_prompt
 
 RESULTS = Path(__file__).parent / "results"
 MAPPINGS = {"original": IDENTITY, "synthetic": SYNTHETIC}
 CAP = Decimal("1.00")
+BASE_CAP = Decimal("1.50")
 
 
 def models_for(model):
@@ -54,7 +57,8 @@ def preview(selected, experiment, previous, completed, budget, review):
     typical = min(first["max_tokens"], 1024)
     print("DRY RUN | no dispatch | development fixtures")
     print("Problems:", ", ".join(dict.fromkeys(p.id for p, _, _ in selected)))
-    print("Models:", *dict.fromkeys(b["model"] for _, _, b in selected), "| conditions:", *MAPPINGS, "| requests:", len(selected))
+    print("Models:", *dict.fromkeys(b["model"] for _, _, b in selected),
+          "| conditions:", *dict.fromkeys(c for _, c, _ in selected), "| requests:", len(selected))
     print("Settings:", json.dumps({k: v for k, v in first.items() if k not in ("model", "messages")}))
     print("Estimated input/output tokens:", expected, typical*len(remaining))
     print("Conservative input/output tokens:", upper, first["max_tokens"]*len(remaining))
@@ -68,6 +72,8 @@ def preview(selected, experiment, previous, completed, budget, review):
     print("Remaining USD now", budget-previous, "| after maximum", budget-previous-additional)
     if review or previous + additional > budget:
         print("Review required" if review else "Budget insufficient for all pending requests")
+    else:
+        print("All pending requests fit the specified ceiling.")
     print("Uncached estimates only. No invoice guarantee.")
 
 
@@ -140,16 +146,26 @@ def identity(mode, all_jobs, experiment):
 def run(mode, count, limit, budget, root=RESULTS, transport=None, model="all", experiment=None):
     if mode not in ("mock", "live", "dry-run") or not 1 <= count <= 20 or limit < 1:
         raise ValueError("Invalid pilot settings")
-    if not budget.is_finite() or not 0 < budget <= CAP:
-        raise ValueError("Budget must be positive and at most USD 1.00")
+    is_base = experiment == base.EXPERIMENT
+    ceiling = BASE_CAP if is_base else CAP
+    if not budget.is_finite() or not 0 < budget <= ceiling:
+        raise ValueError(f"Budget must be positive and at most USD {ceiling}")
     if mode != "mock" and transport is not None:
         raise ValueError("Injected transports are for mock runs only")
     dry = mode == "dry-run"
     if dry:
         mode = "live"
     models = models_for(model)
-    width = len(models)*len(MAPPINGS)
     all_jobs = list(jobs(limit, model))
+    mappings = MAPPINGS
+    if is_base:
+        if model != FLASH or limit != 8192:
+            raise ValueError("Base-Swapper requires --model deepseek-flash --max-tokens 8192")
+        cohort = base.load_cohort()
+        base.historical(all_jobs)
+        all_jobs = list(base.build_jobs(all_jobs, cohort))
+        mappings = {mid: record["mapping"] for mid, record in cohort.items()}
+    width = len(models)*len(mappings)
     selected = all_jobs[:width*count]
     run_id = identity(mode, all_jobs, experiment)
     stem = stem_for(mode, experiment)
@@ -169,6 +185,10 @@ def run(mode, count, limit, budget, root=RESULTS, transport=None, model="all", e
         if (row["run_id"], row["problem"], row["condition"], row["model"]) != (
                 run_id, problem.id, condition, body["model"]):
             raise ValueError("Incompatible ledger or duplicate attempt. Review before resuming.")
+        if is_base:
+            expected = base.metadata(run_id, cohort[condition], problem, body)
+            if row["request"] != body or any(row.get(k) != v for k, v in expected.items()):
+                raise ValueError("Incompatible Base-Swapper evaluation identity")
     if dry:
         return preview(selected, experiment, spent, min(len(selected), len(rows)), budget, review)
     root.mkdir(exist_ok=True, parents=True)
@@ -181,7 +201,7 @@ def run(mode, count, limit, budget, root=RESULTS, transport=None, model="all", e
         if spent + reserve > budget:
             stop = "budget stop before dispatch"
             break
-        mapping = MAPPINGS[condition]
+        mapping = mappings[condition]
         if mode == "live" and transport is None:
             transport = live_transport()
         entry = dict(run_id=run_id, mode=mode, attempt=i+1, problem=problem.id,
@@ -189,6 +209,8 @@ def run(mode, count, limit, budget, root=RESULTS, transport=None, model="all", e
                      model=body["model"], request=body, reserved_usd=reserve, budget_usd=budget)
         if experiment is not None:
             entry["experiment"] = experiment
+        if is_base:
+            entry.update(base.metadata(run_id, cohort[condition], problem, body))
         with pending.open("x", encoding="utf-8") as file:
             latest, total, blocked = ledger(root, mode, stem)
             if len(latest) != len(rows) or total != spent or blocked:
@@ -197,9 +219,10 @@ def run(mode, count, limit, budget, root=RESULTS, transport=None, model="all", e
         if mode == "mock" and transport is None:
             from mock_planner import fixture
             number = i // width
-            ticks = iter([0, 1 + number/10 + (body["model"] == "deepseek-v4-pro")])
+            variant = list(mappings).index(condition)+1 if is_base else 0
+            ticks = iter([0, 1 + number/10 + (body["model"] == "deepseek-v4-pro") + variant/5])
             result = attempt(problem, mapping, body,
-                             lambda b: fixture(problem, mapping, number, b), ticks.__next__)
+                             lambda b: fixture(problem, mapping, number, b, variant), ticks.__next__)
         else:
             result = attempt(problem, mapping, body, transport)
         price = result["cost_usd"]
@@ -217,7 +240,10 @@ def run(mode, count, limit, budget, root=RESULTS, transport=None, model="all", e
     ids = list(dict.fromkeys(p.id for p, _, _ in selected))
     summary = dict(run_id=run_id, mode=mode, attempts=len(rows), planned=len(selected),
                    ledger_usd=spent, budget_usd=budget, stop=stop, problems=ids,
-                   models=summarize(rows, ids, models))
+                   models={} if is_base else summarize(rows, ids, models))
+    if is_base:
+        summary["models"][FLASH] = {mid: dict(Counter(r["status"] for r in rows if r["mapping_id"] == mid))
+                                    for mid in mappings}
     if experiment is not None:
         summary["experiment"] = experiment
         summary["experiment_usd"] = sum((Decimal(r["ledger_usd"]) for r in rows), Decimal(0))
@@ -245,7 +271,10 @@ def main(argv=None):
         budget = Decimal(args.budget) if args.budget is not None else CAP
         summary = run(args.mode or "dry-run", args.problems, args.max_tokens, budget,
                       model=args.model, experiment=args.experiment)
-        if summary is not None:
+        if summary is not None and args.experiment == base.EXPERIMENT:
+            print("SYNTHETIC planner responses" if args.mode == "mock" else "Live planner")
+            print(json.dumps(summary, default=str, indent=2))
+        elif summary is not None:
             display(summary)
     except (ValueError, InvalidOperation, KeyError, OSError) as error:
         parser.error(str(error))

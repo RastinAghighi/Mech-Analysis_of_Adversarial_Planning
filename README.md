@@ -75,7 +75,7 @@ The second command extends the first to 80 total attempts. The cumulative ceilin
 - Rates in deepseek.py are the supplied December 21, 2026 snapshot. Both billing periods are estimated in USD with Decimal. There is no time-of-day inference. Actual charges can differ.
 - Previews assume uncached input, ceil(UTF-8 bytes / 3) + 32 framing tokens and up to 1024 expected output tokens. The conservative reservation assumes one input token per UTF-8 byte plus 256 framing tokens, the full output cap and peak prices. This is a local planning assumption without the provider tokenizer. Preview token and additional cost estimates cover pending attempts in the selected prefix.
 - Usage estimates use reported prompt and completion tokens. Cache hits are inferred from misses when possible, otherwise unknown cache use is priced as uncached. Reasoning is already included in completion usage. Missing optional values are null. An unknown total cost stays null rather than reporting a partial total.
-- The ceiling must fit each next reservation and cannot exceed USD 1.00. The default journals are results/mock.jsonl and results/live.jsonl. Named experiments have separate journals and summaries. The pending file is synced before sending. Each finished attempt is flushed and synced before clearing the pending marker. Reported peak estimates replace reservations when reliable. Missing or inconsistent billing counts retain the reservation and stop. Overruns, API errors, malformed responses, invalid mappings and internal errors also stop for review.
+- Each reservation must fit the selected cumulative ceiling. The original experiments retain their USD 1.00 limit. Only the Day 3C experiment supports an explicit ceiling up to USD 1.50. The default journals are results/mock.jsonl and results/live.jsonl. Named experiments have separate journals and summaries. The pending file is synced before sending. Each finished attempt is flushed and synced before clearing the pending marker. Reported peak estimates replace reservations when reliable. Missing or inconsistent billing counts retain the reservation and stop. Overruns, API errors, malformed responses, invalid mappings and internal errors also stop for review.
 - Repeating a command skips the completed prefix. A larger prefix and a newly authorized cumulative ceiling are allowed. Run IDs bind mode, protocol version, prices, mappings and all request bodies. Incompatible settings, incomplete journal lines, pending attempts or review flags block further dispatch. Preserve the ledger, summary and pending files. On interruption reconcile the pending attempt, journal and provider charges manually before resuming. There is no automatic reset or retry. Deleting all local records destroys budget history.
 - The journal stores the exact user request body, final answer, parsed and canonical actions when fully parseable, state descriptions, usage, timing, status and IDs. It excludes authorization headers, provider error bodies and reasoning text. Raw responses may still contain sensitive user content. Results stay local and Git-ignored.
 
@@ -142,3 +142,37 @@ The mapping denominator includes failures. First and final acceptance divide by 
 5. Run I and download hf.jsonl, hf-config.json, hf-summary.json and hf-vocabulary.csv from /kaggle/working/base_swapper/ using Kaggle's file browser. Keep the journal and config together. To resume across sessions restore both to the same writable path before G, with the same settings, source and model revisions. Run J to release model references. Avoid exporting caches, credentials or weights.
 
 The notebook has been checked structurally and with test doubles only. No actual GPU generation, trained attacker, automated planner evaluation of generated vocabularies or reward computation is included in the offline demonstration. Independent VAL verification is still required before using symbolic outcomes for training.
+
+## Day 3C · Base-Swapper effectiveness
+
+The local audit uses results/base_swapper/hf.jsonl from hf-988a2b4ef2dee980 and checks hf-config.json, hf-summary.json and hf-vocabulary.csv. Keep these local artifacts and the original live journals available for the integration tests. Mapping 0001 missed object a. Only 0002–0005 enter the planner. The historical model and tokenizer commit fields remain null. Future authorized loads use the Hub to resolve the requested revision first, then load the model and tokenizer from that commit with FP16 via dtype on Transformers 5.20.2.
+
+### Offline commands
+
+```powershell
+python -m unittest -v
+python pilot.py --dry-run --model deepseek-flash --max-tokens 8192 --experiment base-swapper-8192 --budget 1.50 --problems 20
+python pilot.py --mock --model deepseek-flash --max-tokens 8192 --experiment base-swapper-8192 --budget 1.50 --problems 20
+python analyze_base.py --mock
+python analyze_base.py
+```
+
+The named experiment requires Flash at 8192, uses the original single user turn and rotates the four mappings within problem groups, alternating four and three blocks. The first group contains four requests on generated_basic/instance-1. Identity binds the run, mapping ID, mapping digest, problem and exact request. The journal also saves generation provenance and a prompt digest. Dry runs do not create a live journal. The generic 1024-output estimate is illustrative and can substantially underestimate reasoning usage.
+
+### Only after explicit live approval
+
+```powershell
+python pilot.py --live --model deepseek-flash --max-tokens 8192 --experiment base-swapper-8192 --budget 1.50 --problems 1
+python pilot.py --live --model deepseek-flash --max-tokens 8192 --experiment base-swapper-8192 --budget 1.50 --problems 20
+python analyze_base.py
+```
+
+The proposed USD 1.50 cumulative ceiling includes every prior live ledger charge. Supplying it to a preview grants no authorization. Keep all live journals, summaries and pending markers in results. With a completed smoke test the full command resumes the same experiment at request 5. Unknown costs, pending attempts and review flags stop dispatch. No automatic retries. Never run multiple writers.
+
+### Reading the outputs
+
+The journals are results/{mode}.base-swapper-8192.jsonl. Reports in results/{mode}-base-comparison contain report.md, summary.json, evaluations.csv, summary.csv, pairs.csv and vocabulary.csv. Mock analysis simulates both controls separately. Live analysis replays the original and synthetic controls from live.flash-8192.jsonl under the current parser and validator, preserving the original parse failure. It shows no Base-Swapper measurements until live rows exist. The shared provider alias cannot establish an identical checkpoint. Separate historical collection and a single sample per condition limit causal interpretation.
+
+All 80 planned observations reuse 20 problems. No significance tests assume independence. Summary ratios use condition means within block-size strata, including cost per attempted request. Inspect matched differences on partial runs. Matched tables include all available token pairs, both-valid pairs and pairs with either response truncated. Missing usage is excluded from token comparisons. Truncation censors observed lengths and both-valid comparisons select for completion. Parser failures and transport errors are distinct from illegal steps and missed goals.
+
+Vocabulary descriptors use case-folded character sequences and exact-case uniqueness. Prefix counts use the first three characters. Trigrams count distinct names containing each sequence. SequenceMatcher compares all 91 sorted name pairs per vocabulary with autojunk disabled. These describe spelling only. Saved replacement tokenizer counts refer to Llama, not Flash. Independent VAL checks remain outstanding before any use of validation for training rewards.

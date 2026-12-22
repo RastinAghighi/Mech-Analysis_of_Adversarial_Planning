@@ -165,16 +165,19 @@ class HFGenerator:
 def load_hf(token, revision="main"):
     import torch
     import transformers
+    from huggingface_hub import HfApi
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     if not torch.cuda.is_available():
         raise RuntimeError("Real inference requires a CUDA GPU")
+    resolved = HfApi().model_info(MODEL, revision=revision, token=token).sha
+    if not resolved or not re.fullmatch("[0-9a-f]{40}", resolved):
+        raise ValueError("Could not pin the requested Hugging Face revision")
     model = AutoModelForCausalLM.from_pretrained(
-        MODEL, revision=revision, token=token, torch_dtype=torch.float16).to("cuda:0")
-    resolved = getattr(model.config, "_commit_hash", None)
-    tokenizer = AutoTokenizer.from_pretrained(MODEL, revision=resolved or revision, token=token)
+        MODEL, revision=resolved, token=token, dtype=torch.float16).to("cuda:0")
+    tokenizer = AutoTokenizer.from_pretrained(MODEL, revision=resolved, token=token)
     info = dict(mode="hf", model=MODEL, model_revision=resolved, requested_revision=revision,
-                tokenizer=MODEL, tokenizer_revision=tokenizer.init_kwargs.get("_commit_hash") or resolved,
+                tokenizer=MODEL, tokenizer_revision=resolved, tokenizer_requested_revision=revision,
                 torch_version=str(torch.__version__), transformers_version=transformers.__version__,
                 device=torch.cuda.get_device_name(0), dtype=str(model.dtype))
     return HFGenerator(torch, model, tokenizer, info)
