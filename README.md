@@ -208,6 +208,8 @@ The analysis only reads records and writes derived files. Any later approved ext
 
 ## Day 4A · Offline SFT preparation
 
+Day 4B has populated the frozen 500-job manifest. For Day 4C use the screening commands below. Re-running preparation without the Kaggle inputs would overwrite that manifest.
+
 From the repository root with the existing local Day 3 artifacts and pinned words archive, run
 
 ```powershell
@@ -226,3 +228,17 @@ python -B sft.py --dry-run --base-dir results/day4a/kaggle-input
 ```
 
 For future offline replay, add `--results PATH` pointing to a separate JSONL of strict planner records with matching job_id, request, live mode, run_id and attempt. Only supply results from separately authorized real screening. Mock feedback uses a distinct job namespace. Keep original inputs outside the generated report folders.
+
+## Day 4C · Frozen candidate screening
+
+From the project root with the Day 4B manifest and original live journals present, run these offline commands.
+
+```powershell
+foreach ($stage in 'smoke','pilot','full') { python -B screen_sft.py --dry-run --stage $stage }
+foreach ($stage in 'smoke','pilot','full','full') { python -B screen_sft.py --mock --stage $stage --workers 4 }
+python -B -m unittest discover -v
+```
+
+Dry runs audit the complete inputs, price the unpaid remainder and replay recorded screening answers locally. See `results/day4c` for reports. Mock journals are isolated there. Repeating a completed stage reuses its jobs. To reproduce the entire sequence from empty temporary storage use `python -B -m unittest test_screen_sft.Screening.test_staged_resume_and_replay`.
+
+Only after separate spending approval use `--live` with an explicit `--budget` in cumulative project USD. The whole remaining stage must fit the conservative projection. Workers default to one and are limited to four. The new `results/live.sft-4c.jsonl` shares accounting and the exclusive `live.pending` lock with earlier pilots. An incident blocks further dispatch. Reconcile the journal, pending reservations and provider charges before manual recovery. Never delete reservations to force a retry.

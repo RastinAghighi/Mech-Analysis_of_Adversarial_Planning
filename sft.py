@@ -210,7 +210,7 @@ def summarize(groups, n):
     return result
 
 
-def report(candidates, outcomes, mode, folder):
+def report(candidates, outcomes, mode, folder, *, export=True):
     by_id = defaultdict(list)
     for row in outcomes:
         by_id[row["candidate_id"]].append(row)
@@ -223,7 +223,7 @@ def report(candidates, outcomes, mode, folder):
         for policy in groups:
             groups[policy][c["source"]].append(pair[policy])
         scores.append(dict(candidate_id=cid, source=c["source"], **pair))
-        if pair[FORMAT]["decision"] == "qualified":
+        if export and pair[FORMAT]["decision"] == "qualified":
             text = serialize(c["mapping"])
             examples.append(text)
             provenance.append(dict(example_id=mode+"-"+digest(text), line=len(examples), candidate_id=cid,

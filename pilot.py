@@ -156,6 +156,73 @@ def identity(mode, all_jobs, experiment):
     return mode + "-" + sha256(encode(signature).encode()).hexdigest()[:16]
 
 
+def settle(entry, result, order, router):
+    reserve = entry["reserved_usd"]
+    price = result["cost_usd"]
+    if router:
+        charge, review = r1.charge(result, reserve)
+    else:
+        charge = price["peak"] if price else reserve
+        review = price is None or charge > reserve
+    review = review or result["status"] in {
+        "api_error", "internal_error", "malformed_response", "invalid_mapping"}
+    return dict(entry, **result, ledger_usd=charge, review=review, completion_order=order)
+
+
+def dispatch(log, journal, rows, spent, budget, concurrency, count, reservation, perform, router, review=False):
+    """Single writer. Caller owns the exclusive pending log through summary persistence."""
+    stop = "review required" if review else "complete"
+    cursor = order = len(rows)
+    ready = SimpleQueue()
+    active = {}
+    buffered = {}
+    interrupted = None
+    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        while active or (cursor < count and stop == "complete"):
+            if (stop == "complete" and cursor < count
+                    and len(active) < concurrency and ready.empty()):
+                entry = reservation(cursor)
+                held = sum(e["reserved_usd"] for e in active.values())
+                if spent + held + entry["reserved_usd"] <= budget:
+                    persist(log, entry)
+                    if not ready.empty():
+                        # Process incidents arriving during fsync before dispatch.
+                        persist(log, {"not_submitted": cursor+1})
+                        continue
+                    future = pool.submit(perform, cursor)
+                    active[future] = entry
+                    future.add_done_callback(ready.put)
+                    cursor += 1
+                    continue
+                if not active:
+                    stop = "budget stop before dispatch"
+                    break
+            future = ready.get()
+            order += 1
+            entry = active.pop(future)
+            if future.exception() is not None:
+                # Keep the unresolved reservation and collect already dispatched peers.
+                interrupted = future.exception()
+                stop = "review required"
+                continue
+            row = settle(entry, future.result(), order, router)
+            persist(log, {"settled": row})
+            spent += row["ledger_usd"]
+            if row["review"]:
+                stop = "review required"
+            # Keep the original contiguous journal contract for all consumers.
+            buffered[row["attempt"]] = row
+            if len(rows)+1 in buffered:
+                with journal.open("a", encoding="utf-8") as file:
+                    while len(rows)+1 in buffered:
+                        next_row = buffered.pop(len(rows)+1)
+                        persist(file, next_row)
+                        rows.append(next_row)
+    if interrupted is not None:
+        raise interrupted
+    return spent, stop
+
+
 def run(mode, count, limit, budget, root=RESULTS, transport=None, model="all", experiment=None, provider=None,
         concurrency=1):
     if type(concurrency) is not int or concurrency < 1:
@@ -255,24 +322,7 @@ def run(mode, count, limit, budget, root=RESULTS, transport=None, model="all", e
                            lambda b: respond(problem, mapping, number, b, variant), ticks.__next__, **options)
         return attempt(problem, mapping, body, transport, **options)
 
-    def settle(entry, result, order):
-        reserve = entry["reserved_usd"]
-        price = result["cost_usd"]
-        if router:
-            charge, review = r1.charge(result, reserve)
-        else:
-            charge = price["peak"] if price else reserve
-            review = price is None or charge > reserve
-        review = review or result["status"] in {
-            "api_error", "internal_error", "malformed_response", "invalid_mapping"}
-        return dict(entry, **result, ledger_usd=charge, review=review, completion_order=order)
-
-    stop = "review required" if review else "complete"
-    cursor = order = len(rows)
-    ready = SimpleQueue()
-    active = {}
-    buffered = {}
-    interrupted = None
+    cursor = len(rows)
     if (mode == "live" and not review and cursor < len(selected)
             and spent + maximum(selected[cursor][2]) <= budget):
         transport = r1.live_transport() if router else live_transport()
@@ -282,49 +332,8 @@ def run(mode, count, limit, budget, root=RESULTS, transport=None, model="all", e
         latest, total, blocked = ledger(root, mode, stem)
         if latest != rows or total != spent or blocked != review:
             raise ValueError("Ledger changed during run. Stop and review concurrent writers.")
-        with ThreadPoolExecutor(max_workers=concurrency) as pool:
-            while active or (cursor < len(selected) and stop == "complete"):
-                if (stop == "complete" and cursor < len(selected)
-                        and len(active) < concurrency and ready.empty()):
-                    entry = reservation(cursor)
-                    held = sum(e["reserved_usd"] for e in active.values())
-                    if spent + held + entry["reserved_usd"] <= budget:
-                        persist(log, entry)
-                        if not ready.empty():
-                            # Process incidents arriving during fsync before dispatch.
-                            persist(log, {"not_submitted": cursor+1})
-                            continue
-                        future = pool.submit(perform, cursor)
-                        active[future] = entry
-                        future.add_done_callback(ready.put)
-                        cursor += 1
-                        continue
-                    if not active:
-                        stop = "budget stop before dispatch"
-                        break
-                future = ready.get()
-                order += 1
-                entry = active.pop(future)
-                if future.exception() is not None:
-                    # Keep the unresolved reservation and collect already dispatched peers.
-                    interrupted = future.exception()
-                    stop = "review required"
-                    continue
-                row = settle(entry, future.result(), order)
-                persist(log, {"settled": row})
-                spent += row["ledger_usd"]
-                if row["review"]:
-                    stop = "review required"
-                # Keep the original contiguous journal contract for all consumers.
-                buffered[row["attempt"]] = row
-                if len(rows)+1 in buffered:
-                    with journal.open("a", encoding="utf-8") as file:
-                        while len(rows)+1 in buffered:
-                            next_row = buffered.pop(len(rows)+1)
-                            persist(file, next_row)
-                            rows.append(next_row)
-        if interrupted is not None:
-            raise interrupted
+        spent, stop = dispatch(log, journal, rows, spent, budget, concurrency, len(selected),
+                               reservation, perform, router, review)
         ids = list(dict.fromkeys(p.id for p, _, _ in selected))
         summary = dict(run_id=run_id, mode=mode, attempts=len(rows), planned=len(selected),
                        ledger_usd=spent, budget_usd=budget, stop=stop, problems=ids,

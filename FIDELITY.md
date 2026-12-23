@@ -53,6 +53,14 @@ Primary format-v1 eligibility requires five substantive observations and at leas
 
 One example contains the original domain prompt and a full ordered JSON dictionary, a provisional reconciliation of C.1 and C.2. The exact training template remains unknown. Provenance joins examples by line and stable ID to candidate histories, jobs and outcomes. Mock examples are excluded from training. No inference about real yield follows from the scripted demonstration.
 
+## Day 4C · Frozen screening protocol
+
+Day 4B used HF run `hf-5213ac94c9137883` at model and tokenizer revision `0cb88a4f764b7a12671c53f0838cd831a0843b95`. Day 4C pins the complete Day 4A manifest and candidate records by content digest. Pair the first 1, 10 or 50 candidates from each original source list in order. Within a pair run the five Random-Swapper jobs followed by the five matched Base-Swapper jobs. No stage redraws assignments or selects on outcomes.
+
+Direct token lookup preserves case and prevents cascading substitutions. Fourteen Base-Swapper mappings contain case-fold collisions and three have exact original-name overlap. All 500 reference trajectories passed strict and formatting-tolerant replay. Case-insensitive PDDL tools may collapse renamed symbols. Only canonical actions reach symbolic validation. Diagnostic strata and paired counts are descriptive. Truncation remains unresolved pending clarification.
+
+Historical cost scenarios use each source's mean recorded ledger charge on its 80 prior R1 development requests. The nominal scenario uses 1024 completion tokens and the conservative scenario uses 8192. Neither guarantees an invoice. Missing or incompatible provider information requires review. Real export is suspended during review. Both extraction policies use the same answers.
+
 ## Input data
 
 [PlanBench](https://github.com/karthikv792/LLMs-Planning/tree/fc638a1aff7df3fe7a1a1d289fa2c04cc24dc284/llm_planning_analysis) commit fc638a1aff7df3fe7a1a1d289fa2c04cc24dc284. The two upstream YAML configurations in data/configs specify generated_basic/instance-1 through 500 and generated_basic_3/instance-1 through 100. The higher n_instances entries do not extend the configured inclusive end IDs. Extra files 501 and 101 were excluded. The domain, configuration and all selected problem bytes matched the upstream Git tree blobs on retrieval. See data/planbench-manifest.csv for paths and LF-normalized hashes. Retain [MIT attribution](data/LICENSE).
