@@ -1,5 +1,7 @@
 """DeepSeek paired pilot. Dry run by default. One cumulative live ceiling."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from queue import SimpleQueue
 from collections import Counter
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
@@ -19,6 +21,7 @@ RESULTS = Path(__file__).parent / "results"
 MAPPINGS = {"original": IDENTITY, "synthetic": SYNTHETIC}
 CAP = Decimal("1.00")
 BASE_CAP = Decimal("1.50")
+R1_PROPOSAL = Decimal("4.50")
 
 
 def models_for(model):
@@ -153,7 +156,10 @@ def identity(mode, all_jobs, experiment):
     return mode + "-" + sha256(encode(signature).encode()).hexdigest()[:16]
 
 
-def run(mode, count, limit, budget, root=RESULTS, transport=None, model="all", experiment=None, provider=None):
+def run(mode, count, limit, budget, root=RESULTS, transport=None, model="all", experiment=None, provider=None,
+        concurrency=1):
+    if type(concurrency) is not int or concurrency < 1:
+        raise ValueError("Concurrency must be a positive integer")
     if mode not in ("mock", "live", "dry-run") or not 1 <= count <= 20 or limit < 1:
         raise ValueError("Invalid pilot settings")
     is_base = experiment == base.EXPERIMENT
@@ -163,7 +169,8 @@ def run(mode, count, limit, budget, root=RESULTS, transport=None, model="all", e
     if not router and (provider or (experiment or "").startswith("r1-")):
         raise ValueError("Select the explicit OpenRouter R1 model")
     ceiling = BASE_CAP if is_base or router else CAP
-    if not budget.is_finite() or not 0 < budget <= ceiling:
+    proposed = router and experiment == "r1-8192" and budget.is_finite() and budget == R1_PROPOSAL
+    if not proposed and (not budget.is_finite() or not 0 < budget <= ceiling):
         raise ValueError(f"Budget must be positive and at most USD {ceiling}")
     if mode != "mock" and transport is not None:
         raise ValueError("Injected transports are for mock runs only")
@@ -212,20 +219,13 @@ def run(mode, count, limit, budget, root=RESULTS, transport=None, model="all", e
             if row["request"] != body or any(row.get(k) != v for k, v in expected.items()):
                 raise ValueError("Incompatible evaluation identity")
     if dry:
+        print("Run ID:", run_id, "| concurrency:", concurrency)
         return preview(selected, experiment, spent, min(len(selected), len(rows)), budget, review)
     root.mkdir(exist_ok=True, parents=True)
-    stop = "review required" if review else "complete"
-    for i in range(len(rows), len(selected)):
-        if stop != "complete":
-            break
+
+    def reservation(i):
         problem, condition, body = selected[i]
         reserve = maximum(body)
-        if spent + reserve > budget:
-            stop = "budget stop before dispatch"
-            break
-        mapping = mappings[condition]
-        if mode == "live" and transport is None:
-            transport = r1.live_transport() if router else live_transport()
         entry = dict(run_id=run_id, mode=mode, attempt=i+1, problem=problem.id,
                      blocks=len(problem.objects), condition=condition, mapping_id=condition+"-v1",
                      model=body["model"], request=body, reserved_usd=reserve, budget_usd=budget)
@@ -237,11 +237,11 @@ def run(mode, count, limit, budget, root=RESULTS, transport=None, model="all", e
             entry.update(r1.metadata(run_id, cohort[condition], problem, condition, body))
             entry["serving_provider"] = None
             entry["reported_usd"] = None
-        with pending.open("x", encoding="utf-8") as file:
-            latest, total, blocked = ledger(root, mode, stem)
-            if len(latest) != len(rows) or total != spent or blocked:
-                raise ValueError("Ledger changed during run. Stop and review concurrent writers.")
-            persist(file, entry)
+        return entry
+
+    def perform(i):
+        problem, condition, body = selected[i]
+        mapping = mappings[condition]
         options = {"router_account": r1.account} if router else {}
         if mode == "mock" and transport is None:
             from mock_planner import fixture
@@ -251,10 +251,12 @@ def run(mode, count, limit, budget, root=RESULTS, transport=None, model="all", e
                 variant = list(mappings).index(condition)
             respond = r1.mock_response if router else fixture
             ticks = iter([0, 1 + number/10 + (body["model"] == "deepseek-v4-pro") + variant/5])
-            result = attempt(problem, mapping, body,
-                             lambda b: respond(problem, mapping, number, b, variant), ticks.__next__, **options)
-        else:
-            result = attempt(problem, mapping, body, transport, **options)
+            return attempt(problem, mapping, body,
+                           lambda b: respond(problem, mapping, number, b, variant), ticks.__next__, **options)
+        return attempt(problem, mapping, body, transport, **options)
+
+    def settle(entry, result, order):
+        reserve = entry["reserved_usd"]
         price = result["cost_usd"]
         if router:
             charge, review = r1.charge(result, reserve)
@@ -263,26 +265,79 @@ def run(mode, count, limit, budget, root=RESULTS, transport=None, model="all", e
             review = price is None or charge > reserve
         review = review or result["status"] in {
             "api_error", "internal_error", "malformed_response", "invalid_mapping"}
-        row = dict(entry, **result, ledger_usd=charge, review=review)
-        with journal.open("a", encoding="utf-8") as file:
-            persist(file, row)
-        pending.unlink()
-        rows.append(row)
-        spent += charge
-        if review:
-            stop = "review required"
-    ids = list(dict.fromkeys(p.id for p, _, _ in selected))
-    summary = dict(run_id=run_id, mode=mode, attempts=len(rows), planned=len(selected),
-                   ledger_usd=spent, budget_usd=budget, stop=stop, problems=ids,
-                   models={} if is_base or router else summarize(rows, ids, models))
-    if is_base or router:
-        summary["models"][model] = {mid: dict(Counter(r["status"] for r in rows if r["mapping_id"] == mid))
-                                    for mid in mappings}
-    if experiment is not None:
-        summary["experiment"] = experiment
-        summary["experiment_usd"] = sum((Decimal(r["ledger_usd"]) for r in rows), Decimal(0))
-    summary_path.write_text(
-        json.dumps(summary, indent=2, default=str) + "\n", encoding="utf-8")
+        return dict(entry, **result, ledger_usd=charge, review=review, completion_order=order)
+
+    stop = "review required" if review else "complete"
+    cursor = order = len(rows)
+    ready = SimpleQueue()
+    active = {}
+    buffered = {}
+    interrupted = None
+    if (mode == "live" and not review and cursor < len(selected)
+            and spent + maximum(selected[cursor][2]) <= budget):
+        transport = r1.live_transport() if router else live_transport()
+    # One exclusive writer across experiments. An abnormal exit leaves the
+    # reservation log in place, even if no journal prefix could be committed.
+    with pending.open("x", encoding="utf-8") as log:
+        latest, total, blocked = ledger(root, mode, stem)
+        if latest != rows or total != spent or blocked != review:
+            raise ValueError("Ledger changed during run. Stop and review concurrent writers.")
+        with ThreadPoolExecutor(max_workers=concurrency) as pool:
+            while active or (cursor < len(selected) and stop == "complete"):
+                if (stop == "complete" and cursor < len(selected)
+                        and len(active) < concurrency and ready.empty()):
+                    entry = reservation(cursor)
+                    held = sum(e["reserved_usd"] for e in active.values())
+                    if spent + held + entry["reserved_usd"] <= budget:
+                        persist(log, entry)
+                        if not ready.empty():
+                            # Process incidents arriving during fsync before dispatch.
+                            persist(log, {"not_submitted": cursor+1})
+                            continue
+                        future = pool.submit(perform, cursor)
+                        active[future] = entry
+                        future.add_done_callback(ready.put)
+                        cursor += 1
+                        continue
+                    if not active:
+                        stop = "budget stop before dispatch"
+                        break
+                future = ready.get()
+                order += 1
+                entry = active.pop(future)
+                if future.exception() is not None:
+                    # Keep the unresolved reservation and collect already dispatched peers.
+                    interrupted = future.exception()
+                    stop = "review required"
+                    continue
+                row = settle(entry, future.result(), order)
+                persist(log, {"settled": row})
+                spent += row["ledger_usd"]
+                if row["review"]:
+                    stop = "review required"
+                # Keep the original contiguous journal contract for all consumers.
+                buffered[row["attempt"]] = row
+                if len(rows)+1 in buffered:
+                    with journal.open("a", encoding="utf-8") as file:
+                        while len(rows)+1 in buffered:
+                            next_row = buffered.pop(len(rows)+1)
+                            persist(file, next_row)
+                            rows.append(next_row)
+        if interrupted is not None:
+            raise interrupted
+        ids = list(dict.fromkeys(p.id for p, _, _ in selected))
+        summary = dict(run_id=run_id, mode=mode, attempts=len(rows), planned=len(selected),
+                       ledger_usd=spent, budget_usd=budget, stop=stop, problems=ids,
+                       models={} if is_base or router else summarize(rows, ids, models))
+        if is_base or router:
+            summary["models"][model] = {mid: dict(Counter(r["status"] for r in rows if r["mapping_id"] == mid))
+                                        for mid in mappings}
+        if experiment is not None:
+            summary["experiment"] = experiment
+            summary["experiment_usd"] = sum((Decimal(r["ledger_usd"]) for r in rows), Decimal(0))
+        summary_path.write_text(
+            json.dumps(summary, indent=2, default=str) + "\n", encoding="utf-8")
+    pending.unlink()
     return summary
 
 
@@ -294,6 +349,7 @@ def main(argv=None):
     parser.add_argument("--model", choices=["all", *RATES, r1.MODEL], default="all")
     parser.add_argument("--provider", choices=[r1.PROVIDER])
     parser.add_argument("--experiment")
+    parser.add_argument("--concurrency", type=int, default=1)
     parser.add_argument("--problems", type=int, default=20)
     parser.add_argument("--max-tokens", type=int, default=3072)
     parser.add_argument("--budget", help="Cumulative USD ceiling, mandatory for --live")
@@ -305,7 +361,7 @@ def main(argv=None):
     try:
         budget = Decimal(args.budget) if args.budget is not None else CAP
         summary = run(args.mode or "dry-run", args.problems, args.max_tokens, budget,
-                      model=args.model, experiment=args.experiment, provider=args.provider)
+                      model=args.model, experiment=args.experiment, provider=args.provider, concurrency=args.concurrency)
         if summary is not None and (args.experiment == base.EXPERIMENT or args.model == r1.MODEL):
             print("SYNTHETIC planner responses" if args.mode == "mock" else "Live planner")
             print(json.dumps(summary, default=str, indent=2))

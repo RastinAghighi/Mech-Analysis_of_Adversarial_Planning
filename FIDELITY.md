@@ -31,6 +31,18 @@ Audit against [Obadinma and Zhu, arXiv v1](https://arxiv.org/abs/2611.17910v1). 
 
 Table 1's R1 zero-shot success rates for Blocks World are 89% original, 56% Random-Swapper, 55% Base-Swapper and 33% optimized Symbolic-Swapper. They are reference values, not measurements of this project. The controls in the new run are shared across mappings. Pooled rows reuse 20 problems and cannot be treated as independent replications.
 
+## Day 3D.1 extraction and dispatch update
+
+The table and CSV describe the Day 3D baseline. Journals and pilot summaries still use `strict-v1`. Subsequent R1 analysis defaults to `format-v1`. Both deviate from the paper's GPT-4.1-mini extraction. The new policy was selected after inspecting the nine smoke responses. Report both policies for transparency.
+
+`python replay.py` checks the four source journals against regenerated jobs and strict evaluations. It writes per-observation JSONL and transition counts under `results/format-v1`. Compare the same named policy across cohorts. Join to source records by run ID and attempt, counting each charge once. `python analyze_r1.py` and `python analyze_r1.py --policy strict-v1` produce separate R1 reports.
+
+Keep only completed plan outcomes eligible for parsing. Trim line edges, omit blank lines, unwrap one enclosing triple-backtick fence with an optional language tag and wrap bare identifier lines in parentheses. Operations reference original line numbers. Read the whole answer as one sequence. Blank lines alone never choose alternatives. Reject additional fences, labels, prose, malformed actions and unknown identifiers. Preserve case, vocabulary inversion, arity, action order and symbolic checking. A parsed plan can still be illegal or miss the goal.
+
+`--concurrency` defaults to 1. The coordinator reserves before submission, counts outstanding maxima against the cumulative ledger, and records settlement order separately from logical attempt order. An incident stops new work while dispatched peers finish. Charges above the token estimate require review even within the reservation. The explicit USD 4.50 proposal applies only to R1 at 8192 tokens. It grants no authorization and leaves defaults unchanged.
+
+An interrupted run leaves a mode-wide pending file that blocks dispatch. Reconcile reservations, any not_submitted events, settlements, journal entries and provider billing by run ID and attempt before manual recovery. Never clear the file simply to retry. Run `python test_day3d1.py` for the local synthetic benchmark.
+
 ## Input data
 
 [PlanBench](https://github.com/karthikv792/LLMs-Planning/tree/fc638a1aff7df3fe7a1a1d289fa2c04cc24dc284/llm_planning_analysis) commit fc638a1aff7df3fe7a1a1d289fa2c04cc24dc284. The two upstream YAML configurations in data/configs specify generated_basic/instance-1 through 500 and generated_basic_3/instance-1 through 100. The higher n_instances entries do not extend the configured inclusive end IDs. Extra files 501 and 101 were excluded. The domain, configuration and all selected problem bytes matched the upstream Git tree blobs on retrieval. See data/planbench-manifest.csv for paths and LF-normalized hashes. Retain [MIT attribution](data/LICENSE).

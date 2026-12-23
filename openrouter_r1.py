@@ -67,7 +67,8 @@ def charge(result, reserve):
     unknown = estimate is None or reported is None
     amount = max(estimated for estimated in (estimate, reported, reserve if unknown else Decimal(0))
                  if estimated is not None)
-    return amount, unknown or amount > reserve
+    # Discounts are allowed. Even a below-reservation surcharge needs review.
+    return amount, unknown or amount > reserve or reported > estimate
 
 
 def cohort():

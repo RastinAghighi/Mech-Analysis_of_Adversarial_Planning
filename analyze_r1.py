@@ -7,6 +7,7 @@ import json
 from analyze import measurement
 from analyze_base import aggregate, matched, pair_summary
 from base_swapper import require
+from extraction import compare, STRICT, FORMAT
 import openrouter_r1 as r1
 import pilot
 
@@ -51,12 +52,12 @@ def projections(folder, jobs):
     (folder/"costs.md").write_text("\n".join(lines)+"\n", encoding="utf-8")
 
 
-def report(mode, limit):
+def report(mode, limit, policy=FORMAT):
     records = r1.cohort()
     jobs = list(r1.jobs(pilot.problems(), records, limit, r1.PROVIDER))
     experiment = f"r1-{limit}"
     run_id = pilot.identity(mode, jobs, experiment)
-    folder = pilot.RESULTS/f"{mode}-{experiment}-analysis"
+    folder = pilot.RESULTS/f"{mode}-{experiment}-analysis-{policy}"
     folder.mkdir(exist_ok=True)
     projections(folder, jobs)
     rows = pilot.read_rows(pilot.RESULTS/f"{mode}.{experiment}.jsonl")
@@ -65,11 +66,13 @@ def report(mode, limit):
         return
     require(len(rows) <= len(jobs), "Too many R1 records")
     groups = {mid: [] for mid in records}
-    for row, (p, mid, body) in zip(rows, jobs):
+    for i, (row, (p, mid, body)) in enumerate(zip(rows, jobs), 1):
         expected = r1.metadata(run_id, records[mid], p, mid, body)
-        expected.update(mode=mode, run_id=run_id, model=r1.MODEL, problem=p.id, request=body, condition=mid)
+        expected.update(mode=mode, run_id=run_id, model=r1.MODEL, problem=p.id, request=body, condition=mid, attempt=i)
         require(all(row.get(k) == v for k, v in expected.items()), "Incompatible R1 record")
-        groups[mid].append(dict(measurement(row), mapping_id=mid, ledger_usd=row["ledger_usd"],
+        outcomes = compare(row, p, records[mid]["mapping"])
+        groups[mid].append(dict(measurement(row | outcomes[policy]), mapping_id=mid, ledger_usd=row["ledger_usd"],
+                                policy=policy, strict_status=row["status"], format_status=outcomes[FORMAT]["status"],
                                 reported_usd=row["reported_usd"], serving_provider=row["serving_provider"]))
     original = groups["original-v1"]
     # A rotated partial group may lack its control until a later request.
@@ -91,7 +94,7 @@ def report(mode, limit):
             "reasoning_n", "reasoning_mean", "latency_mean")},
             ledger_usd=sum(Decimal(r["ledger_usd"]) for r in group)))
     title = "MOCK · scripted responses, no real model measurements" if mode == "mock" else "LIVE · R1"
-    lines = [f"# {title}", "", "Success = valid / attempts. Correctness = valid / interpretable plans.",
+    lines = [f"# {title} ({policy})", "", "Success = valid / attempts. Correctness = valid / interpretable plans.",
              "Means use reported values only. Latency in seconds. Ledger includes uncertain reservations.",
              "Pairs use the same problem and original control. Counts are out of 20 possible pairs per mapping.",
              "Truncation censors lengths. Both-valid pairs are selected. Pooled groups reuse the same problems.", "",
@@ -104,6 +107,7 @@ def report(mode, limit):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mock", action="store_true")
+    parser.add_argument("--policy", choices=[STRICT, FORMAT], default=FORMAT)
     parser.add_argument("--max-tokens", type=int, default=8192)
     args = parser.parse_args()
-    report("mock" if args.mock else "live", args.max_tokens)
+    report("mock" if args.mock else "live", args.max_tokens, args.policy)
