@@ -34,8 +34,8 @@ def costs(model, inputs, outputs, hits=0):
     return estimates
 
 
-def _exchange(conn, body, key):
-    conn.request("POST", PATH, json.dumps(body).encode(),
+def _exchange(conn, body, key, path=PATH):
+    conn.request("POST", path, json.dumps(body).encode(),
                  {"Authorization": "Bearer " + key, "Content-Type": "application/json"})
     response = conn.getresponse()
     request_id = response.getheader("x-request-id")
@@ -88,7 +88,7 @@ def estimate(model, usage):
     return costs(model, inputs, outputs, hits)
 
 
-def attempt(problem, mapping, body, transport, clock=perf_counter):
+def attempt(problem, mapping, body, transport, clock=perf_counter, *, router_account=None):
     record = dict(http_status=None, request_id=None, completion_id=None, returned_model=None,
                   raw_answer=None, finish_reason=None, extracted_plan=None, canonical_plan=None,
                   states=None, index=None, usage=usage_fields({}), cost_usd=None)
@@ -108,9 +108,18 @@ def attempt(problem, mapping, body, transport, clock=perf_counter):
     for field, key in (("completion_id", "id"), ("returned_model", "model")):
         if isinstance(data.get(key), str):
             record[field] = data[key]
-    record["cost_usd"] = estimate(body["model"], record["usage"])
+    if router_account is None:
+        record["cost_usd"] = estimate(body["model"], record["usage"])
+    else:
+        router_account(record, data, body)
     if code != 200 or "error" in data:
         return finish("api_error", f"HTTP {code} or provider error")
+    if router_account is not None:
+        if record["returned_model"] != body["model"]:
+            return finish("malformed_response", "Missing or substituted OpenRouter model")
+        provider = record["serving_provider"]
+        if provider and provider.casefold() not in body["provider"]["only"]:
+            return finish("malformed_response", "Unexpected OpenRouter provider")
     choices = data.get("choices")
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
         return finish("malformed_response", "Missing first choice")

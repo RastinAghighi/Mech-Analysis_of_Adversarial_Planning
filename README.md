@@ -176,3 +176,32 @@ The journals are results/{mode}.base-swapper-8192.jsonl. Reports in results/{mod
 All 80 planned observations reuse 20 problems. No significance tests assume independence. Summary ratios use condition means within block-size strata, including cost per attempted request. Inspect matched differences on partial runs. Matched tables include all available token pairs, both-valid pairs and pairs with either response truncated. Missing usage is excluded from token comparisons. Truncation censors observed lengths and both-valid comparisons select for completion. Parser failures and transport errors are distinct from illegal steps and missed goals.
 
 Vocabulary descriptors use case-folded character sequences and exact-case uniqueness. Prefix counts use the first three characters. Trigrams count distinct names containing each sequence. SequenceMatcher compares all 91 sorted name pairs per vocabulary with autojunk disabled. These describe spelling only. Saved replacement tokenizer counts refer to Llama, not Flash. Independent VAL checks remain outstanding before any use of validation for training rewards.
+
+## Day 3D · R1 reproduction fidelity
+
+Read [FIDELITY.md](FIDELITY.md) for the method audit, public sources, pricing assumptions and future Linux VAL instructions. The initial 20 remain development-only. The newly retrieved official population of 600 includes these 20. Only the audit uses the other 580. The original workflow's two DeepSeek model choices and historical signatures are unchanged. R1 is an explicit separate choice.
+
+### Offline commands from the project root
+
+```powershell
+python -m unittest -v
+python difficulty.py
+python random_swapper.py
+python pilot.py --dry-run --model deepseek/deepseek-r1-0528 --provider deepinfra --max-tokens 8192 --experiment r1-8192 --budget 1.50 --problems 1
+python pilot.py --dry-run --model deepseek/deepseek-r1-0528 --provider deepinfra --max-tokens 8192 --experiment r1-8192 --budget 1.50 --problems 20
+python pilot.py --mock --model deepseek/deepseek-r1-0528 --provider deepinfra --max-tokens 8192 --experiment r1-8192 --budget 1.50 --problems 20
+python analyze_r1.py --mock
+```
+
+The mock journal uses scripted responses. Its artificial spending is isolated and does not include previous real charges. The projections in results/mock-r1-8192-analysis/costs.md use the actual historical spending. There are nine conditions per problem: original once, four fixed random maps and four verified Base-Swapper maps. Their order rotates with each problem. Only prompts reach a future planner. No solver output enters request construction. The model is fixed to deepseek/deepseek-r1-0528 and the reviewed provider slug is deepinfra. For another provisional token limit N, set both --max-tokens N and --experiment r1-N.
+
+### Future smoke test only after separate authorization
+
+The existing ceiling remains in effect. The nine-request smoke test fits the conservative estimate. The full run exceeds available funds in the conservative scenario. Do not assume all 180 will fit or change the cap to make them fit. Keep every live journal and summary in place. Do not put a key in source, notebooks or CLI arguments.
+
+```powershell
+python pilot.py --live --model deepseek/deepseek-r1-0528 --provider deepinfra --max-tokens 8192 --experiment r1-8192 --budget 1.50 --problems 1
+python analyze_r1.py
+```
+
+The analysis only reads records and writes derived files. Any later approved extension uses the same experiment with a larger problem count and rechecks the remaining cumulative budget before each dispatch. Partial pairs are flagged. The control appears once per problem. Independent VAL qualification is still outstanding.
