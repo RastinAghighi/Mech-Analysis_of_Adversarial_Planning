@@ -205,3 +205,24 @@ python analyze_r1.py
 ```
 
 The analysis only reads records and writes derived files. Any later approved extension uses the same experiment with a larger problem count and rechecks the remaining cumulative budget before each dispatch. Partial pairs are flagged. The control appears once per problem. Independent VAL qualification is still outstanding.
+
+## Day 4A · Offline SFT preparation
+
+From the repository root with the existing local Day 3 artifacts and pinned words archive, run
+
+```powershell
+python -B sft.py --dry-run --seed 42
+python -B sft.py --mock --seed 42
+python -B sft.py --retrospective
+python -B -m unittest discover -v
+```
+
+See [the protocol](FIDELITY.md#day-4a--provisional-sft-screening). Under `results/day4a`, `real` contains actual candidate inputs, `mock` contains synthetic outputs only, and `development-only.json` replays the earlier R1 study. Each run refreshes its derived files. The dry run leaves unavailable candidates out of the manifest. No screening client or training is invoked.
+
+Later, upload the extracted contents of `real/kaggle.zip` as a private Kaggle dataset. Import [the notebook](notebooks/day4_sft_candidates.ipynb), select a T4, enable Internet and grant access to a read-only HF_TOKEN with Meta approval. Set ROOT, EXPECTED from the dry run and MODEL_REV to a verified model commit. Run in order, enabling RUN for generation. Download the six files listed in the notebook to `results/day4a/kaggle-input`. Resume using the same configuration and journal.
+
+```powershell
+python -B sft.py --dry-run --base-dir results/day4a/kaggle-input
+```
+
+For future offline replay, add `--results PATH` pointing to a separate JSONL of strict planner records with matching job_id, request, live mode, run_id and attempt. Only supply results from separately authorized real screening. Mock feedback uses a distinct job namespace. Keep original inputs outside the generated report folders.

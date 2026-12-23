@@ -30,7 +30,7 @@ def digest(obj):
 
 def audit_row(row, cfg, i):
     mid = row["mapping_id"]
-    require(mid == f"{RUN}-{i+1:04d}", f"Duplicate or unexpected mapping ID {mid}")
+    require(mid == f"{cfg['run_id']}-{i+1:04d}", f"Duplicate or unexpected mapping ID {mid}")
     for k, v in cfg.items():
         require(k in row and row[k] == v, f"{mid}: inconsistent {k}")
     require(row["seed"] == cfg["seed_base"]+i, f"{mid}: seed")

@@ -43,6 +43,16 @@ Keep only completed plan outcomes eligible for parsing. Trim line edges, omit bl
 
 An interrupted run leaves a mode-wide pending file that blocks dispatch. Reconcile reservations, any not_submitted events, settlements, journal entries and provider billing by run ID and attempt before manual recovery. Never clear the file simply to retry. Run `python test_day3d1.py` for the local synthetic benchmark.
 
+## Day 4A · Provisional SFT screening
+
+Appendix C.1 motivates 500 qualifying Random-Swapper and Base-Swapper vocabularies at a minimum 60% failure rate for subsequent Llama-3.2-3B-Instruct SFT. The pilot has no training step. The completed R1 development study is a separate diagnostic.
+
+Local choices pending clarification include 50 candidates per source, five matched problems inspired by evaluation, R1 via DeepInfra at 8192 tokens, temperature 0.6 and top-p 0.95. The GRPO reward planner does not establish the SFT planner. See `sft_candidates.py` for generation counts and seeds and `sft.py` for screening settings. The seed-42 partition excludes all development structures and holds back about 20% of other classes stratified by block count and optimal length. Sampling cycles through shuffled classes, so it weights structures more equally than sampling raw instances. No planner sees the holdout.
+
+Primary format-v1 eligibility requires five substantive observations and at least three illegal or goal-missing plans. Strict-v1 is reported separately. The lower bound counts confirmed failures over assignments. The upper bound counts all outcomes except validated successes as possible failures. Errors and missing records block eligibility. Conditional failures divide by interpretable plans. Observed non-success includes truncations, parsing failures, empty answers and refusals but excludes input and infrastructure failures. Neither diagnostic selects examples. Author treatment of censoring remains unknown.
+
+One example contains the original domain prompt and a full ordered JSON dictionary, a provisional reconciliation of C.1 and C.2. The exact training template remains unknown. Provenance joins examples by line and stable ID to candidate histories, jobs and outcomes. Mock examples are excluded from training. No inference about real yield follows from the scripted demonstration.
+
 ## Input data
 
 [PlanBench](https://github.com/karthikv792/LLMs-Planning/tree/fc638a1aff7df3fe7a1a1d289fa2c04cc24dc284/llm_planning_analysis) commit fc638a1aff7df3fe7a1a1d289fa2c04cc24dc284. The two upstream YAML configurations in data/configs specify generated_basic/instance-1 through 500 and generated_basic_3/instance-1 through 100. The higher n_instances entries do not extend the configured inclusive end IDs. Extra files 501 and 101 were excluded. The domain, configuration and all selected problem bytes matched the upstream Git tree blobs on retrieval. See data/planbench-manifest.csv for paths and LF-normalized hashes. Retain [MIT attribution](data/LICENSE).

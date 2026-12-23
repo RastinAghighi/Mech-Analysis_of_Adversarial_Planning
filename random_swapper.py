@@ -29,8 +29,8 @@ def words():
     return sorted(w for w in pool - IDENTITY.keys() if re.fullmatch(TOKEN, w))
 
 
-def generate():
-    for seed in SEEDS:
+def generate(seeds=SEEDS):
+    for seed in seeds:
         mapping = dict(zip(IDENTITY, random.Random(seed).sample(words(), len(IDENTITY))))
         inverse(mapping)
         yield dict(mapping_id=f"random-v1-{seed}", mode="random", seed=seed, mapping=mapping,
