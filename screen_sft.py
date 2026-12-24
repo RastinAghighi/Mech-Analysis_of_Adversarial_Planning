@@ -114,22 +114,30 @@ def check_history(root):
         require(len(pilot.read_rows(root/f"{name}.jsonl")) >= n, f"Missing historical entries in {name}")
 
 
-def verify(rows, checkpoint, mode, jobs, run_id):
+def verify(rows, checkpoint, mode, jobs, run_id, manifest=MANIFEST):
     if checkpoint.exists() or rows:
         require(checkpoint.exists(), "Missing screening summary. Review before resuming.")
         meta = json.loads(checkpoint.read_text(encoding="utf-8"))
-        require(meta["run_id"] == run_id and meta["manifest"] == MANIFEST and
+        require(meta["run_id"] == run_id and meta["manifest"] == manifest and
                 meta["attempts"] == len(rows) and meta["journal_digest"] == digest(rows),
                 "Journal or manifest changed. Review before resuming.")
     require(len(rows)<=len(jobs), "Excess records")
     for j,r in zip(jobs,rows):
-        require(r["run_id"]==run_id and r["mode"]==mode and r["manifest"]==MANIFEST and
+        require(r["run_id"]==run_id and r["mode"]==mode and r["manifest"]==manifest and
                 all(r[k]==j[k] for k in ("job_id","request","candidate_id","source","problem","fingerprint")),
                 "Duplicate or conflicting job")
         if not r["review"]:
             require(r["returned_model"] == r1.MODEL and (r["serving_provider"] or "").casefold()==r1.PROVIDER
                     and r["http_status"]==200 and r["reported_usd"] is not None and
                     r["status"] not in sft.ERROR, "Unverified response")
+
+
+def planner_attempt(job, mapping, transport):
+    result = deepseek.attempt(sft.problem(job["problem"]), mapping, job["request"], transport,
+                              router_account=r1.account)
+    if result["status"] not in sft.ERROR and not result.get("serving_provider"):
+        result.update(status="malformed_response", reason="Missing OpenRouter provider")
+    return result
 
 
 def execute(mode, stage, budget, workers, root=pilot.RESULTS, transport=None, inputs=None):
@@ -188,11 +196,7 @@ def execute(mode, stage, budget, workers, root=pilot.RESULTS, transport=None, in
         if mode=="mock" and transport is None:
             pattern = ("IIUVP","IUVVV","TTTTT","UITTX","VXPVV")[(i//10)%5][i%5]
             return sft.simulate(j, mapping, pattern)
-        result = deepseek.attempt(sft.problem(j["problem"]), mapping, j["request"], transport,
-                                  router_account=r1.account)
-        if result["status"] not in sft.ERROR and not result.get("serving_provider"):
-            result.update(status="malformed_response", reason="Missing OpenRouter provider")
-        return result
+        return planner_attempt(j, mapping, transport)
 
     if not review and prior<len(jobs):
         with pending.open("x",encoding="utf-8") as log:

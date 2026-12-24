@@ -242,3 +242,17 @@ python -B -m unittest discover -v
 Dry runs audit the complete inputs, price the unpaid remainder and replay recorded screening answers locally. See `results/day4c` for reports. Mock journals are isolated there. Repeating a completed stage reuses its jobs. To reproduce the entire sequence from empty temporary storage use `python -B -m unittest test_screen_sft.Screening.test_staged_resume_and_replay`.
 
 Only after separate spending approval use `--live` with an explicit `--budget` in cumulative project USD. The whole remaining stage must fit the conservative projection. Workers default to one and are limited to four. The new `results/live.sft-4c.jsonl` shares accounting and the exclusive `live.pending` lock with earlier pilots. An incident blocks further dispatch. Reconcile the journal, pending reservations and provider charges before manual recovery. Never delete reservations to force a retry.
+
+## Day 4D · Matched diagnostics
+
+Keep the remaining Day 4C screening jobs paused. The diagnostic runner requires the frozen Day 4A inputs and verified 100-row pilot prefix. These commands are offline.
+
+```powershell
+foreach ($s in 'control-smoke','control','budget-smoke','budget','all') { python -B diagnose_sft.py --dry-run --stage $s }
+foreach ($s in 'control-smoke','control','budget-smoke','budget','all','all') { python -B diagnose_sft.py --mock --stage $s --workers 4 }
+python -B -m unittest discover -v
+```
+
+See `results/day4d` for frozen manifests, projections and reports grouped by recorded counts. Dry runs replay current journals without dispatch. Mock runs use scripted pilot counterparts and separate journals. Repeating a stage reuses earlier jobs. No diagnostic data enters the SFT export.
+
+Future live execution requires separate authorization and an explicit cumulative USD ceiling with `--live --budget`. Recheck the intended stage immediately before dispatch. Both live journals (`live.sft-4d-control.jsonl` and `live.sft-4d-budget.jsonl`) use the shared project ledger and pending lock. An interrupted or ambiguous request requires reconciliation before further dispatch.

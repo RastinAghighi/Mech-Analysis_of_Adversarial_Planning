@@ -61,6 +61,12 @@ Direct token lookup preserves case and prevents cascading substitutions. Fourtee
 
 Historical cost scenarios use each source's mean recorded ledger charge on its 80 prior R1 development requests. The nominal scenario uses 1024 completion tokens and the conservative scenario uses 8192. Neither guarantees an invoice. Missing or incompatible provider information requires review. Real export is suspended during review. Both extraction policies use the same answers.
 
+## Day 4D · Matched diagnostics
+
+Experiment A restores the original names for the same 50 Day 4C pilot instances at 8192 tokens. Experiment B uses Python random.Random(42) on lexically sorted problem IDs per optimal-length stratum, drawing 3 at 2–6, 3 at 8, 3 at 10 and 1 at 12 or more. All quotas were available. If necessary, fill shortages after sampling with the nearest unused length, breaking ties by ID. Selection uses only metadata. The ten drawn IDs lead the control order, followed by the remaining IDs in lexical order. Smokes use the first five controls and the first selected triplet.
+
+The 16384-token requests are fresh stochastic generations. Each retains the same low-cap request except for max_tokens. Compare matched outcomes within each vocabulary condition. Shared vocabularies, exploratory stratification and temporal separation limit inference. Truncation remains unresolved. The pilot mean length is censored at 8192. Repricing that mean and doubling it for long requests are illustrative scenarios only. Live provider compatibility and current prices remain unverified.
+
 ## Input data
 
 [PlanBench](https://github.com/karthikv792/LLMs-Planning/tree/fc638a1aff7df3fe7a1a1d289fa2c04cc24dc284/llm_planning_analysis) commit fc638a1aff7df3fe7a1a1d289fa2c04cc24dc284. The two upstream YAML configurations in data/configs specify generated_basic/instance-1 through 500 and generated_basic_3/instance-1 through 100. The higher n_instances entries do not extend the configured inclusive end IDs. Extra files 501 and 101 were excluded. The domain, configuration and all selected problem bytes matched the upstream Git tree blobs on retrieval. See data/planbench-manifest.csv for paths and LF-normalized hashes. Retain [MIT attribution](data/LICENSE).
