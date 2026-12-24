@@ -256,3 +256,16 @@ python -B -m unittest discover -v
 See `results/day4d` for frozen manifests, projections and reports grouped by recorded counts. Dry runs replay current journals without dispatch. Mock runs use scripted pilot counterparts and separate journals. Repeating a stage reuses earlier jobs. No diagnostic data enters the SFT export.
 
 Future live execution requires separate authorization and an explicit cumulative USD ceiling with `--live --budget`. Recheck the intended stage immediately before dispatch. Both live journals (`live.sft-4d-control.jsonl` and `live.sft-4d-budget.jsonl`) use the shared project ledger and pending lock. An interrupted or ambiguous request requires reconciliation before further dispatch.
+
+## Day 4E · Argument direction
+
+Run the retrospective audit and the prospective checks offline from the project root.
+
+```powershell
+python -B reversal.py
+foreach ($s in 'smoke','discovery','generalization','full') { python -B ablate_4108.py --dry-run --stage $s }
+foreach ($s in 'smoke','discovery','generalization','full','full') { python -B ablate_4108.py --mock --stage $s --workers 4 }
+python -B -m unittest discover -v
+```
+
+See `results/day4e` for historical replay, frozen prompts, forecasts and stage reports. Synthetic outcomes are deliberately scripted. The discovery block contains 123 and proxy 413 because the reversed target of 395 overlaps the holdout. Only after separate approval may `--live` use an explicit cumulative `--budget`. Recheck costs first. The dedicated `live.sft-4e.jsonl` uses the shared pending lock. Investigate ambiguous billing before resuming. Day 4C remains paused.

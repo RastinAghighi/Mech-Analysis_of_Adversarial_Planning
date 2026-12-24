@@ -67,6 +67,14 @@ Experiment A restores the original names for the same 50 Day 4C pilot instances 
 
 The 16384-token requests are fresh stochastic generations. Each retains the same low-cap request except for max_tokens. Compare matched outcomes within each vocabulary condition. Shared vocabularies, exploratory stratification and temporal separation limit inference. Truncation remains unresolved. The pilot mean length is censored at 8192. Repricing that mean and doubling it for long requests are illustrative scenarios only. Live provider compatibility and current prices remain unverified.
 
+## Day 4E · Exploratory argument direction
+
+The historical discoveries share an initial state. Reversing every on relation in 395 gives a reserved structural class. Its historical observation stays in the audit. The prospective proxy 413 drops only on(d,a), retaining the start, both other goals and the two-action reversed solution. Cases 99 and 376 vary goals at that start. Cases 178 and 310 retain the full 395 goal under changed starts. Instance 70 permutes 123. Instance 61 has a distinct two-relation chain. All prospective structures and their reversed targets clear the holdout check.
+
+Three fresh, unseeded draws per cell share an identical prompt. The client has no configured sampling seed. Conditions rotate across blocks. Repetition indices align descriptive comparisons only. Legal failed plans satisfying all discriminating reversed on facts count as complete reversals. A partial match needs a reversed-only fact. Already-true and newly achieved facts are tracked separately. Other predicates remain in the original goal only.
+
+Elevated on-only reversal with attenuation in full-except-on supports a predicate contribution. Objects-only errors motivate binding checks. Full-only effects suggest interactions. Unchanged plans across changed targets that stop satisfying reversed goals support goal neglect. Inconsistent reproduction may reflect sampling variability. These hypotheses can overlap. The six controls do not resolve every interaction, identify internal representations or estimate unbiased prevalence. SFT and GRPO criteria are unchanged.
+
 ## Input data
 
 [PlanBench](https://github.com/karthikv792/LLMs-Planning/tree/fc638a1aff7df3fe7a1a1d289fa2c04cc24dc284/llm_planning_analysis) commit fc638a1aff7df3fe7a1a1d289fa2c04cc24dc284. The two upstream YAML configurations in data/configs specify generated_basic/instance-1 through 500 and generated_basic_3/instance-1 through 100. The higher n_instances entries do not extend the configured inclusive end IDs. Extra files 501 and 101 were excluded. The domain, configuration and all selected problem bytes matched the upstream Git tree blobs on retrieval. See data/planbench-manifest.csv for paths and LF-normalized hashes. Retain [MIT attribution](data/LICENSE).
