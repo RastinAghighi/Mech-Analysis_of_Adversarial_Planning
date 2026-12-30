@@ -269,3 +269,26 @@ python -B -m unittest discover -v
 ```
 
 See `results/day4e` for historical replay, frozen prompts, forecasts and stage reports. Synthetic outcomes are deliberately scripted. The discovery block contains 123 and proxy 413 because the reversed target of 395 overlaps the holdout. Only after separate approval may `--live` use an explicit cumulative `--budget`. Recheck costs first. The dedicated `live.sft-4e.jsonl` uses the shared pending lock. Investigate ambiguous billing before resuming. Day 4C remains paused.
+
+## Day 5A · Whole-vocabulary reward availability
+
+This offline pilot tests whether a future direct GRPO policy can obtain **four usable rewards with within-problem variation**. It leaves Day 4C and the sequential generator unchanged. Use the existing local dataset and historical journals. All Day 5A outputs live under `results/day5a`.
+
+```powershell
+python -B reward_pilot.py --audit --dry-run
+foreach ($p in 'r1','flash','pro') {
+  foreach ($s in 'smoke','pilot','full') { python -B reward_pilot.py --dry-run --stage $s --planner $p }
+  foreach ($s in 'smoke','pilot','full','full') { python -B reward_pilot.py --mock --stage $s --planner $p --workers 4 }
+}
+python -B -m unittest discover -v
+```
+
+Run the suite separately from report generation because preservation checks hash the results tree. Dry runs without HF samples are capacity scenarios only. They use illustrative synthetic prompt lengths, 1,024 nominal completion tokens and historical means at each model's largest observed cap. Conditional upper estimates assume at most 4,096 UTF-8 prompt bytes per renamed request plus the existing 256 overhead. Real dry runs size the actual requests. Prices use the stored R1 rates or Flash/Pro uncached peak rates. No route is cleared for 32,768 completion tokens. `--live` fails before any credential lookup.
+
+For future authorized Kaggle generation use `notebooks/day5_reward_candidates.ipynb` with the private `day5_project.zip` produced by the dry run. If Kaggle expands uploads, use the supplied outer `day5_kaggle_input.zip` so exactly one intact inner ZIP is mounted. Verify the SHA-256 against the notebook. Use a T4 and gated access via Kaggle Secrets. Only after approval enable RUN_GENERATION. Resume with the same project and hf.jsonl in /kaggle/working/day5_candidates. Review any pending marker before resuming. The notebook exports day5_samples.zip. Extract hf.jsonl to results/day5a/import and use this offline check after generation.
+
+```powershell
+foreach ($p in 'r1','flash','pro') { python -B reward_pilot.py --dry-run --stage full --planner $p --samples results/day5a/import/hf.jsonl }
+```
+
+Inspect validity and duplication before considering planner spending. Mock journals, ordered group results and a separate timeout fixture are under mock/<project digest prefix>/<planner>. The generation journal sits one directory above each planner. Mock numerical rates and costs test accounting only. The costs include original controls. Missing and invalid outputs stay unresolved.

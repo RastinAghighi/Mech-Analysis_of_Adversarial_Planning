@@ -112,3 +112,11 @@ LD_LIBRARY_PATH="$work/build/bin:${LD_LIBRARY_PATH:-}" python3.12 verify_val.py 
 ```
 
 The harness compares execution failures, goal failures and valid outcomes separately and stops on unrecognized diagnostics. These commands are prepared, not executed. Passing the local cases without a VAL binary does not qualify the validator.
+
+## Day 5A · Direct GRPO adaptation
+
+The first author's guidance motivates random sampling, a higher completion budget, consideration of a weaker competent planner and omission of SFT initialization, feedback and shaping penalties. This is a feasibility test. It does not reproduce the complete published training procedure. The paper's DeepSeek-V3.2 Reasoner reward role remains distinct from R1 evaluation. The proposed 32,768-token cap is local. No live model or price has been reverified for that cap.
+
+The frozen seed-42 draw samples 20 lexicographically ordered screening IDs uniformly without replacement after excluding all previously queried IDs. Structural overlap with prior screening is recorded. Each group's four independent single-completion Llama samples share a prompt. We adapt the local C.2-style ordered JSON instruction by including the canonical instance facts. Exact original wording is unknown. The chat template, pinned revision, seeds 52001–52080, FP16 and 250-token sampling settings are recorded. A whole code fence or whitespace may be removed and literal Python string dictionaries are accepted alongside JSON. No semantic repair, resampling or deduplication occurs. Duplicate keys and exact name collisions invalidate a sample. Case-folded collisions are diagnostic only.
+
+Format-v1 is primary and strict-v1 a sensitivity check. Only illegal or legal goal-missing plans earn +2. Valid plans earn 0. Invalid attacker and other unresolved outputs have no numerical reward. Their treatment during future training is open. Original controls are diagnostic only. Population standardization uses (r − mean)/(population SD + 1e-8) within complete groups, without rank transformation, global advantage mixing, KL or parameter updates. No historical cohorts meet this policy's grouping requirements. Selected 4108 observations and partial mappings are reported separately. Existing SFT qualification and held-out partitions are unchanged.
