@@ -7,7 +7,7 @@ from prompts import IDENTITY
 import random
 from statistics import mean
 
-from reward_pilot import ra, sft, extraction, pilot
+from reward_pilot import ra, sft, extraction, pilot, r1
 from reward_validity import write, save_json
 from reward_candidates import digest, require
 
@@ -174,9 +174,30 @@ def figures(folder,label,groups,summary):
          for sub in [[g for g in groups if (g["blocks"],g["optimal"])==(b,l)]]])
 
 
-def save(folder,rows,records,mode,stage,base):
+def reasoning_stats(rows):
+    counts,excluded = [],[]
+    for r in rows:
+        n = r["usage"]["reasoning_tokens"]
+        if n is not None:
+            if n>r["usage"]["completion_tokens"]:
+                excluded.append(r["attempt"])
+            else:
+                counts.append(n)
+    return dict(tokens=sum(counts),observations=len(counts),excluded_attempts=excluded)
+
+
+def save(folder,rows,records,mode,stage,base,*,adjudicated=False):
+    if adjudicated:
+        original = rows
+        r = rows[18]
+        rows = list(rows)
+        rows[18] = dict(r,status=r["answer_status"],reason=r["answer_reason"])
     summary,obs,groups,links = summarize(rows,records,extraction.FORMAT)
     summary["strict"] = summarize(rows,records,extraction.STRICT)[0]
+    if adjudicated:
+        summary.update(post_incident_adjudication=19,accounting_policy=r1.COUNTER_POLICY,
+                       unresolved_19_sensitivity=summarize(original,records,extraction.FORMAT)[0],
+                       reasoning=reasoning_stats(rows))
     label = ("SYNTHETIC MOCK" if mode=="mock" else "LIVE")+" / Day 5E / "+stage
     summary.update(label=label,run=rows[0]["run_id"],manifest=rows[0]["manifest"])
     save_json(folder/"summary.json",summary)
@@ -185,6 +206,8 @@ def save(folder,rows,records,mode,stage,base):
                  prompt_tokens=sum(r["usage"]["prompt_tokens"] for r in rows),
                  completion_tokens=sum(r["usage"]["completion_tokens"] for r in rows))
     costs["cumulative"] = base+costs["ledger"]
+    if adjudicated:
+        costs["reasoning"] = summary["reasoning"]
     save_json(folder/"costs.json",costs)
     for name,items in [("outcomes",obs),("groups",groups)]:
         buf = StringIO()
@@ -201,6 +224,10 @@ def save(folder,rows,records,mode,stage,base):
     for g in groups:
         lines.append("|"+"|".join("U" if g[k] is None else str(g[k]) for k in
                   "group control candidate_1 candidate_2 candidate_3 candidate_4 mean sd informative".split())+"|")
+    if adjudicated:
+        lines += ["","Attempt 19 received reward 0 after post-incident format-v1 adjudication. "
+                  "See summary.json for sensitivity with attempt 19 unresolved.",
+                  f"Unreliable reasoning counters excluded for attempts {summary['reasoning']['excluded_attempts']}."]
     lines += ["","## Availability","",str(summary["counts"]),str(summary["decision"]),
               f"Informative group bounds {summary['informative_bounds']}. Positive fraction bounds {summary['attacked']['positive_bounds']}.",
               "Matched A/B/C/D/E denote valid-failed, valid-valid, failed-failed, failed-valid and unresolved pairs.",

@@ -122,6 +122,9 @@ def account(record, data, body):
         record["cost_usd"] = {"estimated": cost(p, c)}
 
 
+COUNTER_POLICY = "day5e-reasoning-counter-v1"
+
+
 def charge(result, reserve):
     estimate = (result.get("cost_usd") or {}).get("estimated")
     reported = result.get("reported_usd")
@@ -129,7 +132,10 @@ def charge(result, reserve):
     amount = max(estimated for estimated in (estimate, reported, reserve if unknown else Decimal(0))
                  if estimated is not None)
     # Discounts are allowed. Even a below-reservation surcharge needs review.
-    return amount, unknown or amount > reserve or reported > estimate
+    review = unknown or amount > reserve or reported > estimate
+    if result.get("accounting_policy")==COUNTER_POLICY:
+        return max(amount,reserve), review or reported!=estimate
+    return amount, review
 
 
 def cohort():

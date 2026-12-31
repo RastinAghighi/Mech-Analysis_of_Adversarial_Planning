@@ -1,4 +1,4 @@
-"""One Day 5E.3 incident. No transport, no journal edits, no general override."""
+"""Day 5E.3 trust anchor and independently approved, prefix-bound settlements."""
 from decimal import Decimal as D
 from hashlib import sha256
 import json
@@ -68,7 +68,7 @@ def audit(root,rows,manifest):
             and D(ck["ledger_usd"])==BALANCE and ck["attempts"]==16,"Bad incident checkpoint")
     if len(rows)==16:
         require(sha256((root/CHECKPOINT).read_bytes()).hexdigest()==pins[CHECKPOINT],"Changed checkpoint")
-    require([r["attempt"] for r in rows if r["review"]]==[13,15],"Unexpected review")
+    require([r["attempt"] for r in saved if r["review"]]==list(AFFECTED),"Changed original reviews")
     decisions = []
     for i,(candidate,uid,excess,charge) in AFFECTED.items():
         r = rows[i-1]
@@ -103,14 +103,13 @@ def check(root,rows,manifest,preparing=False):
         marker = root/PENDING
     if not preparing or record.exists():
         require(record.read_bytes()==receipt(data),"Missing or changed reconciliation")
-    require(sha256(marker.read_bytes()).hexdigest()==data["pending_sha256"],"Wrong incident marker")
+    require(marker.is_file() and sha256(marker.read_bytes()).hexdigest()==data["pending_sha256"],
+            "Missing or wrong historical incident marker. Review recovery state")
     return data
 
 
-def retire(root,data):
-    """Publish a complete receipt first. The same-volume rename is the commit point."""
-    folder = root/"day5e4"
-    target = folder/"reconciliation.json"
+def publish(target,data):
+    folder = target.parent
     if not target.exists():
         with NamedTemporaryFile(dir=folder,delete=False) as f:
             f.write(receipt(data))
@@ -120,6 +119,12 @@ def retire(root,data):
         os.link(f.name,target)
         os.unlink(f.name)
     require(target.read_bytes()==receipt(data),"Receipt conflict")
+
+
+def retire(root,data):
+    """Publish a complete receipt first. The same-volume rename is the commit point."""
+    folder = root/"day5e4"
+    publish(folder/"reconciliation.json",data)
     pending = root/PENDING
     dest = folder/"retired.pending"
     require(check(root,pilot.read_rows(root/JOURNAL),
@@ -130,3 +135,111 @@ def retire(root,data):
             and sha256((root/CHECKPOINT).read_bytes()).hexdigest()==data["checkpoint_sha256"],
             "Incident changed before retirement")
     pending.rename(dest)
+
+
+
+def fingerprint(data):
+    return sha256(receipt(data)).hexdigest()
+
+
+def settled_window(events,rows,previous):
+    """Replay one dispatch window, including reservations cancelled before submission."""
+    error = "Unmatched or ambiguous reservations"
+    active = {}
+    settled = []
+    start = events[0].get("attempt") if events else None
+    require(type(start) is int and previous < start <= len(rows),error)
+    cursor = start
+    spent = BALANCE + sum(D(r["ledger_usd"]) for r in rows[16:start-1])
+    ceiling = D(events[0]["budget_usd"])
+    require(ceiling.is_finite() and all(r["completion_order"]<start for r in rows[:start-1]),error)
+    stopped = False
+    for event in events:
+        if "not_submitted" in event:
+            require(event=={"not_submitted":cursor-1} and cursor-1 in active,error)
+            cursor -= 1
+            del active[cursor]
+        elif "settled" in event:
+            r = event["settled"]
+            i = r["attempt"]
+            require(set(event)=={"settled"} and i in active and r==rows[i-1]
+                    and r["completion_order"]==start+len(settled),error)
+            entry = active.pop(i)
+            require(all(r.get(k)==v for k,v in entry.items() if k not in ("reported_usd","serving_provider"))
+                    and D(r["ledger_usd"])<=D(entry["reserved_usd"]),error)
+            spent += D(r["ledger_usd"])
+            stopped |= r["review"]
+            settled.append(i)
+        else:
+            require(not stopped and event.get("attempt")==cursor<=len(rows) and len(active)<4
+                    and D(event["budget_usd"])==ceiling and event["reported_usd"] is None
+                    and event["serving_provider"] is None and event["run_id"]==RUN
+                    and event["job_id"]==rows[cursor-1]["job_id"]
+                    and event["request"]==rows[cursor-1]["request"]
+                    and D(event["reserved_usd"])==pilot.maximum(rows[cursor-1]["request"]),error)
+            active[cursor] = event
+            cursor += 1
+        require(spent+sum(D(x["reserved_usd"]) for x in active.values())<=ceiling,error)
+    require(not active and cursor==len(rows)+1 and sorted(settled)==list(range(start,cursor))
+            and not any(r["review"] for r in rows[previous:start-1]),error)
+    return settled
+
+
+def settlement(root,rows,previous,parent,checkpoint,marker):
+    """Canonical receipt. Settlement leaves every reviewed reward unresolved."""
+    require(marker.is_file(),"Missing reservation evidence")
+    meta = json.loads(checkpoint)
+    paid = BALANCE+sum(D(r["ledger_usd"]) for r in rows[16:])
+    require(meta["run_id"]==RUN and meta["manifest"]==rows[0]["manifest"]
+            and meta["attempts"]==len(rows) and meta["journal_digest"]==digest(rows)
+            and D(meta["ledger_usd"])==paid and meta["stop"]=="review required","Changed incident checkpoint")
+    order = settled_window(pilot.read_rows(marker),rows,previous)
+    reviews = [dict(attempt=r["attempt"],candidate=r["candidate_id"],completion_id=r["completion_id"],
+                    reason=r["reason"],ledger_usd=r["ledger_usd"],disposition="unresolved",retry=False)
+               for r in rows[previous:] if r["review"]]
+    require(reviews,"No new reviewed observations")
+    prefix = b"".join((root/JOURNAL).read_bytes().splitlines(keepends=True)[:len(rows)])
+    return dict(version=1,run_id=RUN,manifest=meta["manifest"],previous=parent,attempts=len(rows),
+                prefix_sha256=sha256(prefix).hexdigest(),checkpoint=checkpoint.decode("utf8"),
+                pending_sha256=sha256(marker.read_bytes()).hexdigest(),settled=order,
+                decisions=reviews,ledger_usd=str(paid),outstanding=0)
+
+
+# Fingerprint of the original Day 5E.5 proposal, including checkpoint bytes,
+# pending and journal hashes, parent receipt, all charges and the sole review.
+SECOND = "7af6e28cd5e29a9e339d63235c53ba3c9397a9350654485207e517f9e3ab434c"
+
+
+def adjudicated(data):
+    require(fingerprint(data)==SECOND,"Changed Day 5E.5 evidence")
+    decision, = data["decisions"]
+    return dict(data,version=2,decisions=[dict(decision,disposition="post-incident adjudication",
+                strict_v1="unparseable_output",format_v1="valid",reward=0,
+                basis="Day 5E.6 approval after independent symbolic replay and accounting verification",
+                sensitivity="unresolved",reasoning_counter="excluded")])
+
+
+def chain(root,rows,anchor,pin,*,publishing=False):
+    """The caller supplies a separately trusted tip. Never trust a self-declared hash."""
+    folder = root/"day5e4"/"settlements"
+    previous,parent = 16,fingerprint(anchor)
+    accepted = False
+    files = sorted(folder.glob("*.json"))
+    if publishing and files and files[-1].stem==f"{len(rows):03}" and not files[-1].with_suffix(".pending").exists():
+        files.pop()  # interrupted publication, rechecked byte-for-byte before rename
+    require({p.stem for p in files}=={p.stem for p in folder.glob("*.pending")},"Missing receipt or marker")
+    for path in files:
+        data = json.loads(path.read_bytes())
+        n = data["attempts"]
+        require(type(n) is int and previous<n<=len(rows) and path.stem==f"{n:03}","Duplicate or invalid receipt")
+        expected = settlement(root,rows[:n],previous,parent,data["checkpoint"].encode("utf8"),
+                              path.with_suffix(".pending"))
+        if data.get("version")==2:
+            expected = adjudicated(expected)
+            accepted = True
+        require(path.read_bytes()==receipt(expected),"Changed settlement receipt or prefix")
+        if n==len(rows):
+            require((root/CHECKPOINT).read_bytes()==data["checkpoint"].encode("utf8"),"Changed checkpoint")
+        previous,parent = n,fingerprint(expected)
+    require(pin==(parent if files else None),"Missing or incorrect independently approved receipt pin")
+    return previous,parent,accepted
