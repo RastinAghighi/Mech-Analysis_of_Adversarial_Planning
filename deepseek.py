@@ -94,6 +94,12 @@ def attempt(problem, mapping, body, transport, clock=perf_counter, *, router_acc
                   states=None, index=None, usage=usage_fields({}), cost_usd=None)
 
     def finish(status, reason):
+        # Keep the answer assessment separate from eligibility. Accounting
+        # incidents still require review and cannot yield a scientific reward.
+        if record.get("accounting_anomaly") and status in PLANS | {
+                "unparseable_output", "empty_answer", "truncated", "refused"}:
+            record.update(answer_status=status, answer_reason=reason)
+            return dict(record, status="malformed_response", reason=record["accounting_anomaly"])
         return dict(record, status=status, reason=reason)
 
     start = clock()
@@ -128,7 +134,7 @@ def attempt(problem, mapping, body, transport, clock=perf_counter, *, router_acc
         if len(choices)!=1 or "error" in choice:
             return finish("malformed_response","Unexpected choice count or provider error")
         if not record["cost_usd"] or record.get("reported_usd") is None:
-            return finish("malformed_response","Missing or invalid usage or charge")
+            record.setdefault("accounting_anomaly","missing_or_invalid_charge")
         if not record.get("serving_provider") or not (record.get("completion_id") or "").strip():
             return finish("malformed_response","Missing provider or completion identity")
     stop, message = choice.get("finish_reason"), choice.get("message")

@@ -106,11 +106,17 @@ def account(record, data, body):
         # counts here before they can be mistaken for optional missing metadata.
         details = raw.get("completion_tokens_details",{})
         if not isinstance(details,dict):
+            record["accounting_anomaly"] = "invalid_completion_details"
             return
         counts = [obj["reasoning_tokens"] for obj in (raw,details) if "reasoning_tokens" in obj]
-        if (not p or c is None or c>REWARD_LIMIT or usage["total_tokens"]!=p+c
-                or any(type(n) is not int or not 0<=n<=c for n in counts)
-                or len(set(counts))>1):
+        if not p or c is None or c>REWARD_LIMIT or usage["total_tokens"]!=p+c:
+            record["accounting_anomaly"] = "invalid_usage_totals"
+            return
+        if any(type(n) is not int or n<0 for n in counts) or len(set(counts))>1:
+            record["accounting_anomaly"] = "invalid_reasoning_counts"
+            return
+        if any(n>c for n in counts):
+            record["accounting_anomaly"] = "reasoning_exceeds_completion"
             return
     if p is not None and c is not None and usage["total_tokens"] in (None, p+c):
         record["cost_usd"] = {"estimated": cost(p, c)}

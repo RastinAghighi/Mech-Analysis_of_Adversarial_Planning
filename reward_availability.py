@@ -11,6 +11,7 @@ from day5d import rc, rp, v, require, digest
 from reward_pilot import pilot, ra, r1, sft, extraction
 from prompts import IDENTITY, inverse, render_prompt
 import availability_report as report
+import reward_incident as incident
 
 OUT = d.OUT.parent/"day5e"
 ARCHIVE = "2cf473e0950b71aae1021c3ba3212aa2b1c827787bef9c9c1bff0f16870e261a"
@@ -157,7 +158,7 @@ def reviewed_transport(jobs,approval=None,timeout=r1.REWARD_TIMEOUT):
     return r1.live_transport(reward=True,timeout=timeout)
 
 
-def verify(rows,path,mode,manifest,seen):
+def verify(rows,path,mode,manifest,seen,*,preparing=False):
     run = mode+"-"+digest(manifest)[:16]
     if rows or path.exists():
         require(path.exists(),"Missing checkpoint")
@@ -167,18 +168,50 @@ def verify(rows,path,mode,manifest,seen):
                 "Journal or ledger changed")
     require(len(rows)<=95 and sorted(r["completion_order"] for r in rows)==list(range(1,len(rows)+1)),
             "Incomplete journal")
+    evidence = None
+    if mode=="live" and (preparing or (path.parent/"day5e4").exists() or any(r["review"] for r in rows)):
+        evidence = incident.check(path.parent,rows,manifest,preparing)
     seen = set(seen)
     for i,(r,j) in enumerate(zip(rows,manifest["jobs"]),1):
         require(r["run_id"]==run and r["manifest"]==PIN and r["attempt"]==i and r["mode"]==mode
                 and r["experiment"]==EXPERIMENT and all(r[k]==v for k,v in j.items())
-                and not r["review"] and verified(r) and r["completion_id"] not in seen,"Review required")
+                and r["completion_id"] not in seen,"Review required")
         seen.add(r["completion_id"])
+        if evidence and i in incident.AFFECTED:
+            # audit() authenticated the original bytes, charges and missing answers.
+            continue
+        require(not r["review"] and verified(r),"Review required")
         reserve = pilot.maximum(j["request"])
         u = r["usage"]
         amount = r1.cost(u["prompt_tokens"],u["completion_tokens"])
         require(D(r["reserved_usd"])==reserve and D(r["cost_usd"]["estimated"])==amount
                 and 0<=D(r["reported_usd"])<=amount==D(r["ledger_usd"])<=reserve,"Charge mismatch")
-        ra.replay(r,j["mapping"])
+        replay = ra.replay(r,j["mapping"])
+        if evidence and i==14:
+            outcome = replay[extraction.FORMAT]
+            require(outcome["status"]=="illegal_action" and outcome["index"]==9
+                    and ra.reward(outcome["status"])==2,"Incident reward changed")
+    return evidence
+
+
+def reconcile(root=pilot.RESULTS):
+    """Offline only. Retire precisely the pinned 16-attempt incident once."""
+    manifest,records = freeze()
+    seen,_ = historical()
+    rows,paid,review = pilot.ledger(root,"live","live.reward-5e")
+    require(review and paid==BASE+sum(D(r["ledger_usd"]) for r in rows),"Unexpected ledger")
+    pending = (root/incident.PENDING).exists()
+    checkpoint = root/incident.CHECKPOINT
+    evidence = verify(rows,checkpoint,"live",manifest,seen,preparing=pending)
+    require(evidence is not None,"No incident")
+    group = report.summarize(rows[10:15],records,extraction.FORMAT)[2][0]
+    require(group["group"]=="g04" and group["composition"]=="incomplete"
+            and group["advantages"] is None and [group[f"candidate_{i}"] for i in range(1,5)]
+            ==evidence["g04"]["rewards"],"Changed scientific disposition")
+    if pending:
+        incident.retire(root,evidence)
+        require(verify(rows,checkpoint,"live",manifest,seen)==evidence,"Recovery verification failed")
+    return evidence
 
 
 def execute(mode,stage,budget=None,workers=1,approval=None,root=pilot.RESULTS,fixture=None,timeout=r1.REWARD_TIMEOUT):
@@ -203,8 +236,9 @@ def execute(mode,stage,budget=None,workers=1,approval=None,root=pilot.RESULTS,fi
     seen,mean = historical()
     rows,paid,review = pilot.ledger(ledger,mode,stem)
     spent = paid if mode=="live" else BASE+paid
-    require(not review and spent==BASE+sum(D(r["ledger_usd"]) for r in rows),"Ledger review required")
-    verify(rows,checkpoint,mode,manifest,seen)
+    evidence = verify(rows,checkpoint,mode,manifest,seen)
+    require(review==(evidence is not None) and spent==BASE+sum(D(r["ledger_usd"]) for r in rows),
+            "Ledger review required")
     prior = len(rows)
     require(all(not (folder/k/"summary.json").exists() or prior>=n for k,n in STAGES.items()),
             "Ledger shorter than prior stage")
@@ -262,7 +296,9 @@ def execute(mode,stage,budget=None,workers=1,approval=None,root=pilot.RESULTS,fi
                               cost_usd=None,reason="Unverified response. "+result["reason"])
             return result
         with pending.open("x",encoding="utf8") as log:
-            require(pilot.ledger(ledger,mode,stem)==(rows,paid,False),"Concurrent ledger change")
+            require(pilot.ledger(ledger,mode,stem)==(rows,paid,review),"Concurrent ledger change")
+            if evidence:
+                require(verify(rows,checkpoint,mode,manifest,seen)==evidence,"Incident evidence changed")
             spent,stop = pilot.dispatch(log,journal,rows,spent,budget,workers,len(jobs),reserve,perform,True)
             rows = pilot.read_rows(journal)
             with checkpoint.open("w",encoding="utf8") as f:

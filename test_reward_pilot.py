@@ -9,6 +9,7 @@ from pathlib import Path
 import random
 import tempfile
 import unittest
+from historical_fixture import historical_ledger
 from zipfile import ZipFile
 
 import reward_candidates as rc
@@ -99,6 +100,7 @@ class Pilot(unittest.TestCase):
         self.assertEqual(rc.digest(self.design),"c1442000ea1620c5886fcc784af2c44bd1e32b2f0cd79a52b61d6f55b24f8daa")
         self.assertEqual(len({s["seed"] for s in rc.slots(self.design)}),80)
 
+    @historical_ledger()
     def test_history(self):
         self.assertEqual(len(list(ra.past())),704)
         self.assertEqual(pilot.ledger(pilot.RESULTS,"live","live.day5a")[1:],(D("8.398060472"),False))
@@ -179,6 +181,7 @@ class Pilot(unittest.TestCase):
             self.assertEqual([j["mapping"] for j in jobs],[j["mapping"] for j in alt])
             self.assertFalse({j["job_id"] for j in jobs}&{j["job_id"] for j in alt})
 
+    @historical_ledger()
     def test_budget(self):
         for k,price in zip(rp.MODELS,["2.15","1.20","3.96"]):
             jobs = rp.jobs(k,self.samples[:4])
@@ -245,6 +248,7 @@ class Pilot(unittest.TestCase):
         with self.assertRaises(ValueError):
             rc.check(self.samples[::-1],self.design,"mock",self.project)
 
+    @historical_ledger()
     def test_nested_demo(self):
         with tempfile.TemporaryDirectory() as d,redirect_stdout(io.StringIO()):
             for stage,n in zip(("smoke","pilot","full","full"),(5,19,75,0)):

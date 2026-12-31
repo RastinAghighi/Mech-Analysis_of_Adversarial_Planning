@@ -9,6 +9,7 @@ from pathlib import Path
 import tempfile
 from threading import Barrier
 import unittest
+from historical_fixture import historical_ledger
 from unittest.mock import Mock,patch
 
 import ablate_4108 as a
@@ -24,6 +25,7 @@ import sft
 class Reversals(unittest.TestCase):
     p = sft.problem(v.DISCOVERY[0])
 
+    @historical_ledger()
     def test_history(self):
         with tempfile.TemporaryDirectory() as tmp,patch.object(v,"OUT",Path(tmp)),contextlib.redirect_stdout(io.StringIO()):
             summary = v.audit()

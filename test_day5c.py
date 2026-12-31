@@ -8,6 +8,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from historical_fixture import historical_ledger
 from unittest.mock import patch
 from zipfile import ZipFile
 
@@ -263,6 +264,7 @@ class Controlled(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"exactly one"):
                 exec(self.cells[1],ns)
 
+    @historical_ledger()
     def test_projections_and_preservation(self):
         files = [c.v.BASE/"day5_samples.zip",c.v.OUT/"summary.json",c.v.BASE/"manifest.json"]
         before = [p.read_bytes() for p in files]

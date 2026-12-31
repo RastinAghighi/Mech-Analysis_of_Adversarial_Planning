@@ -1,5 +1,6 @@
 import contextlib
 from decimal import Decimal as D
+from functools import partial
 import io
 import json
 from pathlib import Path
@@ -77,8 +78,9 @@ class PilotTests(unittest.TestCase):
 
     def test_default_and_mock_are_offline(self):
         with contextlib.redirect_stdout(io.StringIO()) as output:
-            pilot.main([])
-            pilot.main(["--dry-run", "--problems", "1"])
+            with patch.object(pilot,"run",partial(pilot.run,root=self.root)):
+                pilot.main([])
+                pilot.main(["--dry-run", "--problems", "1"])
             self.simulate(None)
         self.assertIn("requests: 4", output.getvalue())
         self.assertIn("requests: 80", output.getvalue())

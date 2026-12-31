@@ -5,6 +5,7 @@ import json
 import tempfile
 from pathlib import Path
 import unittest
+from historical_fixture import historical_ledger
 from unittest.mock import Mock, patch
 
 import reward_availability as e
@@ -70,12 +71,13 @@ class Route(unittest.TestCase):
             with self.assertRaises(ValueError):
                 e.verify_evidence()
 
+    @historical_ledger()
     def test_dry_run(self):
         with tempfile.TemporaryDirectory() as root, patch.object(e,"freeze",return_value=(self.manifest,self.records)):
             original = e.v.save_json
             with patch.object(e.v,"save_json",side_effect=lambda p,x:original(Path(root)/p.name,x)):
                 for stage,n in e.STAGES.items():
-                    x = e.execute("dry-run",stage)
+                    x = e.execute("dry-run",stage,root=pilot.RESULTS)
                     self.assertEqual(x["remaining"]["upper_tokens"],n*32768)
                     self.assertFalse(x["live_ready"])
         self.transport.assert_not_called()

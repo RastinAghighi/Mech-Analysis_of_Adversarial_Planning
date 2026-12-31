@@ -8,6 +8,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from historical_fixture import historical_ledger
 from unittest.mock import patch
 from zipfile import ZipFile
 
@@ -248,6 +249,7 @@ class Ablation(unittest.TestCase):
                 self.assertEqual(combined["relative_to_C"][name][d.c.PRIMARY]["transitions"]["invalid_to_valid"],53)
             self.assertIn("Prefer D-A",combined["review"])
 
+    @historical_ledger()
     def test_costs(self):
         costs = d.projections(self.frozen)
         self.assertEqual(len(costs),36)
