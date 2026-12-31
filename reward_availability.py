@@ -1,4 +1,4 @@
-"""Day 5E. One frozen Day 5D-B cohort. Live requires separate route review."""
+"""Day 5E. Frozen Day 5D-B cohort. Live requires pinned evidence and stage approval."""
 import argparse
 from decimal import Decimal as D, ROUND_CEILING
 from hashlib import sha256
@@ -19,6 +19,8 @@ EXPERIMENT = "reward-5e"
 BASE = D("8.398060472")
 STAGES = dict(smoke=5,pilot=25,full=95)
 PIN = "c14cf5cd5663d8a1ca7b8b6efc67f4b2574fbbf71fefd58b4aa0f195041ccf0c"
+EVIDENCE = OUT.parent/"day5e1/provider/metadata.json"
+EVIDENCE_PIN = "3f806a0b22e902072d7ff5fa3a18abf6c163eb8ee307c9230d9bccf67bd4f2f3"
 
 
 def cohort():
@@ -74,7 +76,7 @@ def freeze():
         tags = {k:f"tag{i}end" for i,k in enumerate(IDENTITY)}
         check = render_prompt(p,tags)
         require(re.sub(r"tag\d+end",lambda t:m[inverse(tags)[t[0]]],check)==prompt
-                and j["request"]==dict(r1.payload(prompt,16384),max_tokens=32768),"Renderer drift")
+                and j["request"]==r1.payload(prompt,32768,reward=True),"Renderer drift")
         x = records.get(j["candidate_id"])
         j.update(blocks=g["blocks"],optimal=g["optimal"],mapping_sha256=digest(m),
                  prompt_sha256=sha256(prompt.encode()).hexdigest(),trajectory=x["checksum"] if x else None)
@@ -124,24 +126,35 @@ def verified(r):
     u = r["usage"]
     return (r["http_status"]==200 and r.get("returned_model")==r1.MODEL
             and (r.get("serving_provider") or "").lower()==r1.PROVIDER
-            and bool(r.get("completion_id")) and r["status"] in sft.FAIL|sft.OTHER|{"valid"}
+            and isinstance(r.get("completion_id"),str) and bool(r["completion_id"].strip())
+            and r["status"] in sft.FAIL|sft.OTHER|{"valid"}
             and r["finish_reason"] in ({"length"} if r["status"]=="truncated" else
                 {"refusal","content_filter","stop"} if r["status"]=="refused" else {"stop"})
             and type(u["completion_tokens"])==type(u["prompt_tokens"])==int
             and 0<=u["completion_tokens"]<=32768 and 0<u["prompt_tokens"]<=pilot.bounds(r["request"])[1]
-            and u["total_tokens"] in (None,u["prompt_tokens"]+u["completion_tokens"])
-            and r.get("reported_usd") is not None)
+            and type(u["total_tokens"]) is int and u["total_tokens"]==u["prompt_tokens"]+u["completion_tokens"]
+            and (u["reasoning_tokens"] is None or type(u["reasoning_tokens"]) is int
+                 and 0<=u["reasoning_tokens"]<=u["completion_tokens"])
+            and r.get("cost_usd") is not None and r.get("reported_usd") is not None)
 
 
-def reviewed_transport(jobs):
-    # The reviewed client rejects 32768. A second explicit pin is required
-    # even if its general output range changes independently of Day 5E.
-    reviewed_design = None
-    require(reviewed_design==PIN,"Live blocked pending separate DeepInfra 32768 route, pricing and context review")
+def verify_evidence():
+    require(EVIDENCE.is_file(),"Missing route evidence")
+    metadata = json.loads(EVIDENCE.read_bytes())
+    require(digest(metadata)==EVIDENCE_PIN,"Changed provider evidence")
+    r1.check_metadata(metadata)
+
+
+def reviewed_transport(jobs,approval=None,timeout=r1.REWARD_TIMEOUT):
+    stage = next((name for name,n in STAGES.items() if n==len(jobs)),None)
+    require(stage and approval=="live-"+PIN[:16]+"/"+stage,"Live blocked without stage approval")
+    verify_evidence()
+    frozen = json.loads((OUT/"manifest.json").read_bytes())
+    require(digest(frozen)==PIN and jobs==frozen["jobs"][:len(jobs)],"Changed jobs")
     for j in jobs:
         body = j["request"]
-        require(r1.payload(body["messages"][0]["content"],32768)==body,"Unreviewed payload")
-    return r1.live_transport()
+        require(r1.payload(body["messages"][0]["content"],32768,reward=True)==body,"Unreviewed payload")
+    return r1.live_transport(reward=True,timeout=timeout)
 
 
 def verify(rows,path,mode,manifest,seen):
@@ -168,7 +181,8 @@ def verify(rows,path,mode,manifest,seen):
         ra.replay(r,j["mapping"])
 
 
-def execute(mode,stage,budget=None,workers=1,approval=None,root=pilot.RESULTS,fixture=None):
+def execute(mode,stage,budget=None,workers=1,approval=None,root=pilot.RESULTS,fixture=None,timeout=r1.REWARD_TIMEOUT):
+    require(type(timeout) is int and 1<=timeout<=3600,"Invalid socket timeout")
     require(mode in ("mock","dry-run","live") and stage in STAGES and 1<=workers<=(1 if stage=="smoke" else 4),
             "Invalid mode, stage or worker count")
     require(mode=="mock" or (root==pilot.RESULTS and fixture is None),"Only mock accepts fixtures")
@@ -207,7 +221,12 @@ def execute(mode,stage,budget=None,workers=1,approval=None,root=pilot.RESULTS,fi
                     incremental_after_max_predecessor=projection(jobs,previous,prior_max,mean),
                     currency="USD",history="174 R1 at 16384. 11 censored extended to 32768. Provisional rates.",
                     margin="5% of remaining upper cost")
-        v.save_json(out/f"dry-{stage}-{prior}.json",data)
+        # Historical forecasts are immutable. Record a separate provider review.
+        verify_evidence()
+        data.update(provider_review="GREEN public metadata only",evidence=EVIDENCE_PIN,
+                    live_ready=False,authorization="pending",socket_timeout=timeout,
+                    outstanding_reservations=0,authorized_budget=None)
+        v.save_json(out.parent/"day5e1"/f"dry-{stage}-{prior}-{timeout}.json",data)
         return data
     require(prior>=previous,"Complete and verify preceding stage first")
     if mode=="live":
@@ -220,7 +239,7 @@ def execute(mode,stage,budget=None,workers=1,approval=None,root=pilot.RESULTS,fi
         claimed = seen | {r["completion_id"] for r in rows}
         lock = Lock()
         if mode=="live":
-            transport = reviewed_transport(jobs)
+            transport = reviewed_transport(jobs,approval,timeout)
         def reserve(i):
             j = jobs[i]
             return dict(j,attempt=i+1,mode=mode,experiment=EXPERIMENT,manifest=PIN,run_id=run,
@@ -266,4 +285,5 @@ if __name__=="__main__":
     parser.add_argument("--workers",type=int,default=1)
     parser.add_argument("--budget",type=D)
     parser.add_argument("--approval")
+    parser.add_argument("--timeout",type=int,default=r1.REWARD_TIMEOUT,help="Socket inactivity seconds (1-3600)")
     print(pilot.encode(execute(**vars(parser.parse_args()))))

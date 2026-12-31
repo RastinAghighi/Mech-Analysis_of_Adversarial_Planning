@@ -60,8 +60,7 @@ def request(planner,p,m):
     require(planner in MODELS,"Unsupported reward model")
     prompt = render_prompt(p,m)
     if planner=="r1":
-        # Offline projection only. The live client still rejects >16384.
-        return dict(r1.payload(prompt,16384),max_tokens=LIMIT)
+        return r1.payload(prompt,LIMIT,reward=True)
     return deepseek.payload(MODELS[planner],prompt,LIMIT)
 
 

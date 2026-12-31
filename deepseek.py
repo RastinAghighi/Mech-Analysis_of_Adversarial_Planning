@@ -124,12 +124,22 @@ def attempt(problem, mapping, body, transport, clock=perf_counter, *, router_acc
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
         return finish("malformed_response", "Missing first choice")
     choice = choices[0]
+    if router_account is not None and body.get("max_tokens")==32768:
+        if len(choices)!=1 or "error" in choice:
+            return finish("malformed_response","Unexpected choice count or provider error")
+        if not record["cost_usd"] or record.get("reported_usd") is None:
+            return finish("malformed_response","Missing or invalid usage or charge")
+        if not record.get("serving_provider") or not (record.get("completion_id") or "").strip():
+            return finish("malformed_response","Missing provider or completion identity")
     stop, message = choice.get("finish_reason"), choice.get("message")
     record["finish_reason"] = stop if isinstance(stop, str) else None
     if not isinstance(message, dict):
         message = {}
     answer = message.get("content")
     if isinstance(answer, str):
+        if router_account is not None and body.get("max_tokens")==32768 and any(
+                tag in answer.lower() for tag in ("<think>", "</think>", "<reasoning>", "</reasoning>")):
+            return finish("malformed_response","Unexpected reasoning markup in final channel")
         record["raw_answer"] = answer
     if stop == "length":
         return finish("truncated", "Generation limit reached")
